@@ -113,6 +113,7 @@ class LocalDomainServicesTest(unittest.TestCase):
         create.return_value = SimpleNamespace(
             content=[SimpleNamespace(type="text", text='{"headline":"Steady ride","analysis":"HR stayed consistent.","takeaway":"No change needed"}')],
             usage=SimpleNamespace(input_tokens=9, output_tokens=3),
+            stop_reason="end_turn",
         )
         url = "/ai-coach/activity/42"
         self.assertEqual(self.client.get(url + "/summary", headers=headers).json,
@@ -125,7 +126,10 @@ class LocalDomainServicesTest(unittest.TestCase):
         })
         request = create.call_args.kwargs
         self.assertEqual(request["max_tokens"], 1200)
-        self.assertIn("Return ONLY a valid JSON object", request["system"])
+        output_format = request["output_config"]["format"]
+        self.assertEqual(output_format["type"], "json_schema")
+        self.assertEqual(output_format["schema"]["required"], ["headline", "analysis", "takeaway"])
+        self.assertFalse(output_format["schema"]["additionalProperties"])
         self.assertIn('"distance": 50000', request["messages"][0]["content"])
         self.assertEqual(self.client.get(url, headers=headers).json, {"coaching": {"headline": "Steady ride", "analysis": "HR stayed consistent.", "takeaway": "No change needed"}})
         create.assert_called_once()
@@ -155,3 +159,9 @@ class LocalDomainServicesTest(unittest.TestCase):
             response = self.client.get(url, headers=headers)
             self.assertEqual((response.status_code, response.json), (500, {"error": "Unable to generate coaching feedback"}))
         self.assertEqual(create.call_count, 2)
+        create.side_effect = None
+        create.return_value = SimpleNamespace(stop_reason="max_tokens")
+        response = self.client.get(url, headers=headers)
+        self.assertEqual((response.status_code, response.json), (500, {"error": "Unable to generate coaching feedback"}))
+        create.return_value = SimpleNamespace(stop_reason="refusal")
+        self.assertEqual(self.client.get(url, headers=headers).status_code, 500)

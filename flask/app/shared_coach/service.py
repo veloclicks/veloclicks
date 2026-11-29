@@ -8,17 +8,24 @@ from .coaching_prompts import ACTIVITY_COACH_PROMPT
 
 logger = logging.getLogger(__name__)
 
+FEEDBACK_FIELDS = ("headline", "analysis", "takeaway")
+FEEDBACK_SCHEMA = {
+    "type": "object",
+    "properties": {field: {"type": "string"} for field in FEEDBACK_FIELDS},
+    "required": list(FEEDBACK_FIELDS),
+    "additionalProperties": False,
+}
+
 
 def _parse_feedback(text: str) -> dict:
     """Validate the provider's structured response before it reaches the UI."""
     feedback = json.loads(text)
-    fields = ("headline", "analysis", "takeaway")
     if not isinstance(feedback, dict) or any(
         not isinstance(feedback.get(field), str) or not feedback[field].strip()
-        for field in fields
+        for field in FEEDBACK_FIELDS
     ):
         raise ValueError("Coaching response did not contain the required fields")
-    return {field: feedback[field].strip() for field in fields}
+    return {field: feedback[field].strip() for field in FEEDBACK_FIELDS}
 
 
 def generate_coaching(llm_payload: dict) -> tuple[dict, dict]:
@@ -35,7 +42,10 @@ def generate_coaching(llm_payload: dict) -> tuple[dict, dict]:
         max_tokens=1200,
         system=ACTIVITY_COACH_PROMPT,
         messages=[{"role": "user", "content": json.dumps(llm_payload)}],
+        output_config={"format": {"type": "json_schema", "schema": FEEDBACK_SCHEMA}},
     )
+    if response.stop_reason in {"max_tokens", "refusal"}:
+        raise ValueError(f"Coaching generation stopped: {response.stop_reason}")
     text = "".join(block.text for block in response.content if block.type == "text")
     feedback = _parse_feedback(text)
     usage = {
