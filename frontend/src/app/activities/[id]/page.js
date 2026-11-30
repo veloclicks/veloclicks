@@ -26,33 +26,44 @@ const ActivityDetailPage = () => {
   }, []);
   const params = useParams();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, authToken } = useAuth();
+  const hasUser = Boolean(user);
+  const isDemo = Boolean(user && user.email === process.env.NEXT_PUBLIC_DEMO_EMAIL);
   const activityId = params.id;
 
   const [showMap, setShowMap] = useState(true);
   const [mapViewType, setMapViewType] = useState('simple'); // 'simple' or 'satellite'
   const [activity, setActivity] = useState(null);
+  const [activityToken, setActivityToken] = useState(null);
   const [routeStreams, setRouteStreams] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [hoveredIndex, setHoveredIndex] = useState(null); // For map-elevation sync
-  const [generatingPowerMetrics, setGeneratingPowerMetrics] = useState(false);
+  const [powerMetricsStatus, setPowerMetricsStatus] = useState(null);
+  const [powerMetricsAttempt, setPowerMetricsAttempt] = useState(0);
+  const missingPowerMetrics = activity?.power_curve_data == null || activity?.time_in_zones == null;
+  const shouldLoadPowerMetrics = !loading && !error && !isDemo && Boolean(authToken) &&
+    activityToken === authToken && String(activity?.id) === activityId && Boolean(activity?.average_watts) &&
+    (missingPowerMetrics || powerMetricsAttempt > 0);
 
   // Fetch activity data from Flask API or use demo data
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError(null);
+    setActivity(null);
+    setActivityToken(null);
+    setRouteStreams(null);
+    setPowerMetricsStatus(null);
+    setPowerMetricsAttempt(0);
+
     const fetchActivity = async () => {
       try {
-        setLoading(true);
-        setError(null); // Clear any previous errors
-
-        // Don't proceed if user data isn't available yet
-        if (!user) {
-          setLoading(false);
-          return;
-        }
+        if (!hasUser) return;
 
         // Check if demo user - if so, use demo data
-        if (user?.email === process.env.NEXT_PUBLIC_DEMO_EMAIL) {
+        if (isDemo) {
           const demoData = getDemoActivityDetails(activityId);
           setActivity(demoData.activity);
           setRouteStreams(demoData.routeStreams);
@@ -61,59 +72,98 @@ const ActivityDetailPage = () => {
         }
 
         // For real users, fetch from API
-        const token = localStorage.getItem('authToken');
         const authHeaders = {
-          'Authorization': `Bearer ${token}`,
+          'Authorization': `Bearer ${authToken}`,
           'Content-Type': 'application/json',
         };
 
         const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}`, {
-          headers: authHeaders,
+          headers: authHeaders, signal,
         });
         if (!response.ok) {
           throw new Error('Failed to fetch activity');
         }
         const data = await response.json();
+        if (signal.aborted) return;
         setActivity(data);
+        setActivityToken(authToken);
+        setLoading(false);
 
         // Fetch route streams for map and optimized elevation profile
         try {
           // Fetch basic streams for map (latlng only needed)
           const streamsResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}/streams?types=latlng`, {
-            headers: authHeaders,
+            headers: authHeaders, signal,
           });
           if (streamsResponse.ok) {
             const streamsData = await streamsResponse.json();
-            setRouteStreams(streamsData);
+            if (!signal.aborted) setRouteStreams(streamsData);
           }
 
           // Fetch optimized elevation profile data
           const elevationResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}/elevation-profile`, {
-            headers: authHeaders,
+            headers: authHeaders, signal,
           });
           if (elevationResponse.ok) {
             const elevationData = await elevationResponse.json();
-            setRouteStreams(prev => ({
+            if (!signal.aborted) setRouteStreams(prev => ({
               ...prev,
               elevationProfile: elevationData
             }));
           }
         } catch (streamsError) {
-          console.warn('Failed to fetch route streams:', streamsError);
+          if (!signal.aborted) console.warn('Failed to fetch route streams:', streamsError);
           // Don't set error - just means no GPS data available
         }
       } catch (err) {
+        if (signal.aborted) return;
         setError(err.message);
         console.error('Failed to fetch activity:', err);
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     };
 
     if (activityId) {
       fetchActivity();
     }
-  }, [activityId, user]);
+    return () => controller.abort();
+  }, [activityId, hasUser, authToken, isDemo]);
+
+  useEffect(() => {
+    if (!shouldLoadPowerMetrics) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const url = `${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}`;
+    const headers = { Authorization: `Bearer ${authToken}` };
+
+    async function loadPowerMetrics() {
+      setPowerMetricsStatus('loading');
+      try {
+        const response = await fetch(`${url}/calculate-power-metrics`, { method: 'POST', headers, signal });
+        if (!response.ok) {
+          if (!signal.aborted) setPowerMetricsStatus(response.status === 404 ? 'unavailable' : 'error');
+          return;
+        }
+        const activityResponse = await fetch(url, { headers, signal });
+        if (!activityResponse.ok) throw new Error('Could not reload the saved power metrics');
+        const metrics = await activityResponse.json();
+        if (signal.aborted) return;
+        setPowerMetricsStatus('loaded');
+        setActivity(current => String(current?.id) === activityId ? {
+          ...current,
+          power_curve_data: metrics.power_curve_data,
+          time_in_zones: metrics.time_in_zones,
+        } : current);
+      } catch {
+        if (!signal.aborted) setPowerMetricsStatus('error');
+      }
+    }
+
+    loadPowerMetrics();
+    return () => controller.abort();
+  }, [activityId, authToken, powerMetricsAttempt, shouldLoadPowerMetrics]);
+
 
   // Get route coordinates from Strava GPS data (must be before early returns)
   const routePoints = useMemo(() => {
@@ -185,7 +235,10 @@ const ActivityDetailPage = () => {
     }
   }, [activity]);
 
-  const hasPowerMetrics = powerCurveData !== null || timeInZonesData !== null;
+  const hasPowerMetrics = Boolean(powerCurveData?.length || timeInZonesData?.length);
+  const powerMetricsLoading = powerMetricsStatus === 'loading' ||
+    (shouldLoadPowerMetrics && powerMetricsStatus === null);
+  const powerMetricsFailed = powerMetricsStatus === 'error' || powerMetricsStatus === 'unavailable';
 
   // Calculate Y-axis ticks for power curve (evenly spaced in 25W increments)
   const powerCurveYTicks = useMemo(() => {
@@ -334,43 +387,6 @@ const ActivityDetailPage = () => {
   };
 
   const svgPath = createSVGPath(routePoints);
-
-  // Generate power metrics
-  const handleGeneratePowerMetrics = async () => {
-    try {
-      setGeneratingPowerMetrics(true);
-      const token = localStorage.getItem('authToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}/calculate-power-metrics`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to generate power metrics');
-      }
-
-      // Refresh activity data to show new metrics
-      const activityResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (activityResponse.ok) {
-        const updatedActivity = await activityResponse.json();
-        setActivity(updatedActivity);
-      }
-    } catch (err) {
-      console.error('Error generating power metrics:', err);
-      alert('Failed to generate power metrics. Please try again.');
-    } finally {
-      setGeneratingPowerMetrics(false);
-    }
-  };
 
   return (
     <div className="min-h-screen" style={{ backgroundColor: colors.background }}>
@@ -872,14 +888,6 @@ const ActivityDetailPage = () => {
               </div>
             )}
 
-            {/* AI Insights Section */}
-            <AIInsightsSection
-              key={activityId}
-              activityId={activityId}
-              isPremiumUser={user?.membership_type === 'PREMIUM_TIER'}
-              colors={colors}
-            />
-
             {/* Power Insights Section */}
             {activity.average_watts && (
               <div className="mt-6 rounded-xl shadow-sm" style={{
@@ -896,31 +904,36 @@ const ActivityDetailPage = () => {
                 </div>
 
                 <div className="p-6">
-                  {!hasPowerMetrics ? (
-                    <div className="text-center py-8">
-                      <p className="text-sm mb-4" style={{ color: colors.mutedForeground }}>
-                        Generate detailed power analysis including power curve and time in zones
+                  {powerMetricsLoading && (
+                    <p role="status" className="flex items-center gap-2 text-sm" style={{ color: colors.mutedForeground }}>
+                      <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
+                      Loading power insights…
+                    </p>
+                  )}
+                  {powerMetricsFailed && (
+                    <div className="flex items-center gap-3 text-sm" style={{ color: colors.mutedForeground }}>
+                      <p role="status">
+                        {powerMetricsStatus === 'unavailable'
+                          ? 'Power data is unavailable or FTP is missing.'
+                          : 'Could not load power insights.'}
                       </p>
-                      <button
-                        onClick={handleGeneratePowerMetrics}
-                        disabled={generatingPowerMetrics}
-                        className="px-6 py-3 rounded-lg font-medium transition-colors hover:opacity-90 disabled:opacity-50"
-                        style={{ backgroundColor: colors.accent, color: 'white' }}
-                      >
-                        {generatingPowerMetrics ? (
-                          <span className="flex items-center space-x-2">
-                            <RefreshCw className="h-4 w-4 animate-spin" />
-                            <span>Generating...</span>
-                          </span>
-                        ) : (
-                          'Generate Power Insights'
-                        )}
+                      <button type="button" className="underline" onClick={() => {
+                        setPowerMetricsStatus('loading');
+                        setPowerMetricsAttempt(attempt => attempt + 1);
+                      }}>
+                        Retry
                       </button>
                     </div>
-                  ) : (
+                  )}
+                  {!powerMetricsLoading && !powerMetricsFailed && !hasPowerMetrics && (
+                    <p className="text-sm" style={{ color: colors.mutedForeground }}>
+                      No power insights available for this ride.
+                    </p>
+                  )}
+                  {hasPowerMetrics && (
                     <div className="space-y-6">
                       {/* Power Curve */}
-                      {powerCurveData && (
+                      {Boolean(powerCurveData?.length) && (
                         <div>
                           <h4 className="text-md font-semibold mb-4" style={{ color: colors.foreground }}>
                             Power Curve
@@ -1038,7 +1051,7 @@ const ActivityDetailPage = () => {
                       )}
 
                       {/* Time in Zones */}
-                      {timeInZonesData && (
+                      {Boolean(timeInZonesData?.length) && (
                         <div className="mt-6">
                           <h4 className="text-md font-semibold mb-4" style={{ color: colors.foreground }}>
                             Time in Power Zones
@@ -1076,6 +1089,14 @@ const ActivityDetailPage = () => {
               </div>
             )}
 
+            {/* AI Insights Section */}
+            <AIInsightsSection
+              key={`${user?.user_id}:${activityId}`}
+              activityId={activityId}
+              authToken={authToken}
+              isPremiumUser={user?.membership_type === 'PREMIUM_TIER'}
+              colors={colors}
+            />
 
           </div>
         </div>

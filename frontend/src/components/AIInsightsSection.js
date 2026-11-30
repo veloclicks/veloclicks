@@ -1,10 +1,12 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Sparkles, RefreshCw, Lock, Copy, Check } from 'lucide-react';
 
-const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
+const AIInsightsSection = ({ activityId, authToken, isPremiumUser, colors }) => {
   const [activeTab, setActiveTab] = useState('insight');
   const [insights, setInsights] = useState(null);
+  const [savedStatus, setSavedStatus] = useState('loading');
+  const [savedAttempt, setSavedAttempt] = useState(0);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -12,17 +14,42 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
   const [summaryError, setSummaryError] = useState(null);
   const [copied, setCopied] = useState(false);
 
+  const coachingUrl = `${process.env.NEXT_PUBLIC_API_URL}/ai-coach/activity/${activityId}`;
+  const authorization = `Bearer ${authToken}`;
   const authHeaders = {
-    'Authorization': `Bearer ${localStorage.getItem('authToken')}`,
+    'Authorization': authorization,
     'Content-Type': 'application/json',
   };
 
-  const handleGenerate = async (regenerate = false) => {
+  useEffect(() => {
+    if (!isPremiumUser || !authToken) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function loadSavedFeedback() {
+      setSavedStatus('loading');
+      try {
+        const response = await fetch(`${coachingUrl}/saved`, {
+          headers: { Authorization: authorization }, signal,
+        });
+        if (!response.ok) throw new Error('Could not check for saved feedback');
+        const data = await response.json();
+        if (signal.aborted) return;
+        setInsights(data.coaching);
+        setSavedStatus('ready');
+      } catch {
+        if (!signal.aborted) setSavedStatus('error');
+      }
+    }
+    loadSavedFeedback();
+    return () => controller.abort();
+  }, [authToken, authorization, coachingUrl, isPremiumUser, savedAttempt]);
+
+  const handleGenerate = async () => {
     try {
       setLoading(true);
       setError(null);
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/ai-coach/activity/${activityId}${regenerate ? "?regenerate=1" : ""}`,
+        coachingUrl,
         { headers: authHeaders }
       );
       if (!response.ok) {
@@ -44,7 +71,7 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
       setSummaryLoading(true);
       setSummaryError(null);
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/ai-coach/activity/${activityId}/summary`,
+        `${coachingUrl}/summary`,
         { headers: authHeaders, method: refresh ? 'POST' : 'GET' }
       );
       if (!response.ok) {
@@ -139,11 +166,17 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
                   ) : (
                     <div className="whitespace-pre-wrap">{String(insights).replaceAll("**", "")}</div>
                   )}
-                  <button onClick={() => handleGenerate(true)} disabled={loading}
-                    className="text-xs underline disabled:opacity-50" style={{ color: colors.mutedForeground }}>
-                    {loading ? "Regenerating…" : "Regenerate feedback"}
+                </div>
+              ) : savedStatus === 'loading' ? (
+                <p role="status" className="py-4 text-sm" style={{ color: colors.mutedForeground }}>
+                  Checking for saved feedback…
+                </p>
+              ) : savedStatus === 'error' ? (
+                <div className="py-4 text-sm" style={{ color: colors.mutedForeground }}>
+                  <p role="alert">Could not check for saved feedback.</p>
+                  <button type="button" className="underline" onClick={() => setSavedAttempt(attempt => attempt + 1)}>
+                    Retry
                   </button>
-                  {error && <p className="text-sm text-red-500">{error}</p>}
                 </div>
               ) : (
                 <div className="text-center py-8">
@@ -151,7 +184,7 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
                     Get AI-powered analysis of your training session with personalized insights and recommendations
                   </p>
                   <button
-                    onClick={() => handleGenerate()}
+                    onClick={handleGenerate}
                     disabled={loading}
                     className="px-6 py-3 rounded-lg font-medium transition-colors hover:opacity-90 disabled:opacity-50"
                     style={{ backgroundColor: colors.accent, color: 'white' }}
@@ -164,7 +197,7 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
                     ) : (
                       <span className="flex items-center space-x-2">
                         <Sparkles className="h-4 w-4" />
-                        <span>View AI Insights</span>
+                        <span>Generate AI Insights</span>
                       </span>
                     )}
                   </button>

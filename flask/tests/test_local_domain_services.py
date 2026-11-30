@@ -119,6 +119,11 @@ class LocalDomainServicesTest(unittest.TestCase):
             stop_reason="end_turn",
         )
         url = "/ai-coach/activity/42"
+        saved_response = self.client.get(url + "/saved", headers=headers)
+        self.assertEqual((saved_response.status_code, saved_response.json), (200, {"coaching": None}))
+        self.assertTrue(saved_response.cache_control.no_store)
+        analyse.assert_not_called()
+        create.assert_not_called()
         self.assertEqual(self.client.get(url + "/summary", headers=headers).json,
                          {"summary": {"distance": 50000}})
         response = self.client.get(url, headers=headers)
@@ -136,6 +141,8 @@ class LocalDomainServicesTest(unittest.TestCase):
         self.assertFalse(output_format["schema"]["additionalProperties"])
         self.assertIn('"distance": 50000', request["messages"][0]["content"])
         self.assertEqual(self.client.get(url, headers=headers).json, {"coaching": {"headline": "Steady ride", "analysis": "HR stayed consistent.", "takeaway": "No change needed"}})
+        self.assertEqual(self.client.get(url + "/saved", headers=headers).json,
+                         {"coaching": response.json["coaching"]})
         create.assert_called_once()
         analyse.assert_called_once()
         self.assertEqual(self.client.get(url + "?regenerate=1", headers=headers).status_code, 200)
@@ -157,11 +164,14 @@ class LocalDomainServicesTest(unittest.TestCase):
         url = "/ai-coach/activity/42"
         self.assertEqual(self.client.get(url).status_code, 401)
         self.assertEqual(self.client.get(url, headers=headers).status_code, 403)
+        self.assertEqual(self.client.get(url + "/saved").status_code, 401)
+        self.assertEqual(self.client.get(url + "/saved", headers=headers).status_code, 403)
         analyse.assert_not_called()
         with self.app.app_context():
             User.query.one().membership_type = MembershipType.PREMIUM_TIER
             db.session.commit()
         self.assertEqual(self.client.get("/ai-coach/activity/43", headers=headers).status_code, 404)
+        self.assertEqual(self.client.get("/ai-coach/activity/43/saved", headers=headers).status_code, 404)
         analyse.return_value = {"success": False, "error": "Analysis failed"}
         self.assertEqual(self.client.get(url, headers=headers).json, {"error": "Analysis failed"})
         analyse.return_value = {"success": True, "llm_payload": {"distance": 50000}}

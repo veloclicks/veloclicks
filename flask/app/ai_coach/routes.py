@@ -20,6 +20,15 @@ def activity_coaching(id):
     return jsonify(service.activity_coaching(g.user_id, id, get_coaching, regenerate=request.args.get("regenerate") == "1"))
 
 
+@ai_coach_bp.route("/activity/<int:id>/saved", methods=["GET"])
+@require_auth
+def saved_activity_coaching(id):
+    """Read existing feedback without triggering generation."""
+    response = jsonify(service.saved_activity_coaching(g.user_id, id))
+    response.cache_control.no_store = True
+    return response
+
+
 @ai_coach_bp.route("/activity/<int:id>/summary", methods=["GET", "POST"])
 @require_auth
 def activity_summary(id):

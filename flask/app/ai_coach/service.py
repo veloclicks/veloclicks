@@ -66,20 +66,33 @@ def activity_coaching(user_id: int, activity_id: int,
     return generate_activity_insight(user_id, activity_id, generate, regenerate=regenerate)
 
 
+def _saved_insight(user_id: int, activity_id: int) -> ActivityInsight | None:
+    return ActivityInsight.query.filter_by(
+        activity_id=activity_id, user_id=user_id, insight_type="ACTIVITY_INSIGHT",
+    ).first()
+
+
+def _feedback(insight: ActivityInsight) -> dict | str | None:
+    try:
+        return json.loads(insight.coach_insight)
+    except (ValueError, TypeError):
+        return insight.coach_insight
+
+
+def saved_activity_coaching(user_id: int, activity_id: int) -> dict:
+    """Read saved feedback without running ride analytics or Coach."""
+    _authorize_activity(user_id, activity_id)
+    insight = _saved_insight(user_id, activity_id)
+    return {"coaching": _feedback(insight) if insight else None}
+
+
 def generate_activity_insight(user_id: int, activity_id: int,
                               generate: Callable[[dict], dict], regenerate: bool = False) -> dict:
     """Read or generate an insight for an authorized API request or an admin command."""
-    insight_type = "ACTIVITY_INSIGHT"
-    # Preserve one cached report per activity, including legacy plain-text reports.
-    insight = ActivityInsight.query.filter_by(
-        activity_id=activity_id, user_id=user_id, insight_type=insight_type,
-    ).first()
-    if insight and not regenerate:
-        try:
-            cached = json.loads(insight.coach_insight)
-        except (ValueError, TypeError):
-            cached = insight.coach_insight
-        return {"coaching": cached}
+    insight = _saved_insight(user_id, activity_id)
+    saved = _feedback(insight) if insight else None
+    if saved and not regenerate:
+        return {"coaching": saved}
 
     result = generate(_activity_payload(user_id, activity_id))
     if not result.get("success"):
@@ -90,7 +103,7 @@ def generate_activity_insight(user_id: int, activity_id: int,
     else:
         db.session.add(ActivityInsight(
             activity_id=activity_id, user_id=user_id,
-            insight_type=insight_type, coach_insight=json.dumps(result["coaching"]),
+            insight_type="ACTIVITY_INSIGHT", coach_insight=json.dumps(result["coaching"]),
         ))
     db.session.commit()
     return {"coaching": result["coaching"], "token_usage": result.get("token_usage")}
