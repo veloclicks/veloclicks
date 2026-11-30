@@ -1,9 +1,19 @@
 # Cheat Sheet
 
-## Local
+## LOCAL START
 
-Docker Compose starts PostgreSQL, Flask and Next.js. Flask serves authentication and
-runs coaching in process.
+### Start Docker
+```bash
+	cd /Users/patrick/dev/veloclicks
+	open -a docker --> this will start Docker Desktop
+	
+	docker compose up --build > will build container
+	docker compose up >> restarts (this includes SAM)
+	docker compose up -d >> just restarts in background
+	docker compose restart flask >> restarts a service (named in Docker)
+	
+  docker compose down
+```
 
 ### Start the application
 
@@ -13,14 +23,6 @@ Start Docker Desktop and create a root `.env` with `POSTGRES_USER`,
 Strava OAuth. Compose connects Flask to its own PostgreSQL service and applies
 the existing migrations during startup.
 
-```bash
-cd ~/dev/veloclicks
-open -a Docker
-docker compose up --build
-docker compose up --build -d    # start in the background
-docker compose restart flask
-docker compose down
-```
 
 ### Run Python scripts inside the Flask container
 
@@ -71,7 +73,7 @@ WHERE insight_type = 'ACTIVITY_INSIGHT';
 SQL
 ---
 
-## Production (Remote)
+## PRODUCTION
 
 **Deployment overview:** Pushing to GitHub automatically deploys the Next.js frontend through Vercel. It does **not** deploy Flask or the standalone Lambdas. Backend changes must be deployed separately: use Zappa for the core Flask API and AWS SAM for the Auth and Coach Lambdas. These are independent deployments; deploy only the component you changed.
 

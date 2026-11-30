@@ -874,6 +874,7 @@ const ActivityDetailPage = () => {
 
             {/* AI Insights Section */}
             <AIInsightsSection
+              key={activityId}
               activityId={activityId}
               isPremiumUser={user?.membership_type === 'PREMIUM_TIER'}
               colors={colors}

@@ -5,6 +5,7 @@ import json
 
 from app.analytics import activity_analyser
 from app.models.ai_coach import ActivityInsight
+from app.models.analytics import ActivityAnalytics
 from app.models.db import db
 from app.models.strava import Activity
 from app.models.user import MembershipType, User
@@ -30,21 +31,32 @@ def _authorize_activity(user_id: int, activity_id: int) -> None:
         raise CoachingError("Activity not found", 404)
 
 
-def _activity_payload(user_id: int, activity_id: int) -> dict:
-    """Request the established analytics payload used by coaching prompts."""
+def _activity_payload(user_id: int, activity_id: int, *, refresh: bool = False) -> dict:
+    """Save a prepared payload before any provider call, and reuse it on retry."""
+    query = ActivityAnalytics.query.filter_by(activity_id=activity_id, user_id=user_id)
+    analytics = query.first()
+    if not refresh and analytics and analytics.coaching_payload:
+        return json.loads(analytics.coaching_payload)
+
     result = activity_analyser.analyse_activity(user_id, activity_id, mode="llm")
     if not result["success"]:
         raise CoachingError(result["error"], 500)
     payload = result.get("llm_payload")
     if not payload:
         raise CoachingError("Failed to assemble activity data", 500)
+    # Analysis commits its intermediate results to the shared analytics row.
+    save_query = query if refresh else query.filter(ActivityAnalytics.coaching_payload.is_(None))
+    saved = save_query.update({ActivityAnalytics.coaching_payload: json.dumps(payload)})
+    if not saved and not refresh:
+        payload = json.loads(query.one().coaching_payload)
+    db.session.commit()
     return payload
 
 
-def activity_summary(user_id: int, activity_id: int) -> dict:
+def activity_summary(user_id: int, activity_id: int, *, refresh: bool = False) -> dict:
     """Return the coaching summary for an activity the account may access."""
     _authorize_activity(user_id, activity_id)
-    return _activity_payload(user_id, activity_id)
+    return _activity_payload(user_id, activity_id, refresh=refresh)
 
 
 def activity_coaching(user_id: int, activity_id: int,

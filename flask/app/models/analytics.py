@@ -15,6 +15,7 @@ class ActivityAnalytics(db.Model):
     execution_data      = Column(Text, nullable=True)   # JSON: interval analysis + execution metrics
     power_curve_data    = Column(Text, nullable=True)   # JSON: {duration_seconds: max_watts}
     time_in_zones       = Column(Text, nullable=True)   # JSON: {zone_name: seconds}
+    coaching_payload    = Column(Text, nullable=True)   # Exact JSON sent to Coach
 
     def __repr__(self):
         return f"<ActivityAnalytics activity_id={self.activity_id}>"

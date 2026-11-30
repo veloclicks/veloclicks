@@ -16,6 +16,8 @@ AI coaching is handled separately in app.ai_coach.
 import json
 import logging
 
+from sqlalchemy.dialects.postgresql import insert
+
 from app.models.db import db
 from app.models.strava import Activity
 from app.models.analytics import ActivityAnalytics
@@ -41,10 +43,13 @@ def _block_seconds(activity) -> int:
 
 def _get_or_create_analytics(activity_id, user_id):
     """Get or create an ActivityAnalytics record for the given activity."""
-    analytics = ActivityAnalytics.query.filter_by(activity_id=activity_id).first()
+    query = ActivityAnalytics.query.filter_by(activity_id=activity_id, user_id=user_id)
+    analytics = query.first()
     if not analytics:
-        analytics = ActivityAnalytics(activity_id=activity_id, user_id=user_id)
-        db.session.add(analytics)
+        # Summary and coaching can prepare the same ride concurrently.
+        db.session.execute(insert(ActivityAnalytics).values(activity_id=activity_id, user_id=user_id)
+                           .on_conflict_do_nothing(index_elements=[ActivityAnalytics.activity_id]))
+        analytics = query.one()
     return analytics
 
 

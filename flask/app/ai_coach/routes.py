@@ -20,8 +20,8 @@ def activity_coaching(id):
     return jsonify(service.activity_coaching(g.user_id, id, get_coaching, regenerate=request.args.get("regenerate") == "1"))
 
 
-@ai_coach_bp.route("/activity/<int:id>/summary", methods=["GET"])
+@ai_coach_bp.route("/activity/<int:id>/summary", methods=["GET", "POST"])
 @require_auth
 def activity_summary(id):
     """Return the activity analytics payload used for coaching."""
-    return jsonify(summary=service.activity_summary(g.user_id, id))
+    return jsonify(summary=service.activity_summary(g.user_id, id, refresh=request.method == "POST"))

@@ -14,6 +14,7 @@ os.environ["LOG_LEVEL"] = "WARNING"
 from app import create_app
 from app.auth.repository import FlaskUserRepository
 from app.models import Activity, User, db
+from app.models.analytics import ActivityAnalytics
 from app.models.user import MembershipType
 from app.shared_auth.service import AuthService
 
@@ -34,6 +35,7 @@ class LocalDomainServicesTest(unittest.TestCase):
         self.settings = patch.dict(os.environ, {
             "LOCAL_DOMAIN_SERVICES": "1",
             "ANTHROPIC_API_KEY": "fake-provider-key",
+            "LLM_MODEL": "claude-sonnet-5",
             "ACCESS_TOKEN_EXPIRY_MINUTES": "30",
         })
         self.settings.start()
@@ -100,6 +102,7 @@ class LocalDomainServicesTest(unittest.TestCase):
             user = User.query.filter_by(username=ACCOUNT["username"]).one()
             user.membership_type = membership
             db.session.add(Activity(id=42, user_id=user.id))
+            db.session.add(ActivityAnalytics(activity_id=42, user_id=user.id))
             db.session.commit()
         return self._bearer(self.client.post("/auth/api/login", json=ACCOUNT).json["token"])
 
@@ -126,6 +129,7 @@ class LocalDomainServicesTest(unittest.TestCase):
         })
         request = create.call_args.kwargs
         self.assertEqual(request["max_tokens"], 1200)
+        self.assertEqual(request["thinking"], {"type": "disabled"})
         output_format = request["output_config"]["format"]
         self.assertEqual(output_format["type"], "json_schema")
         self.assertEqual(output_format["schema"]["required"], ["headline", "analysis", "takeaway"])
@@ -133,8 +137,16 @@ class LocalDomainServicesTest(unittest.TestCase):
         self.assertIn('"distance": 50000', request["messages"][0]["content"])
         self.assertEqual(self.client.get(url, headers=headers).json, {"coaching": {"headline": "Steady ride", "analysis": "HR stayed consistent.", "takeaway": "No change needed"}})
         create.assert_called_once()
-        self.assertEqual(analyse.call_count, 2)
+        analyse.assert_called_once()
         self.assertEqual(self.client.get(url + "?regenerate=1", headers=headers).status_code, 200)
+        self.assertEqual(create.call_count, 2)
+        analyse.assert_called_once()
+        analyse.return_value = {"success": True, "llm_payload": {"distance": 51000}}
+        self.assertEqual(self.client.post(url + "/summary", headers=headers).json,
+                         {"summary": {"distance": 51000}})
+        self.assertEqual(self.client.get(url + "/summary", headers=headers).json,
+                         {"summary": {"distance": 51000}})
+        self.assertEqual(analyse.call_count, 2)
         self.assertEqual(create.call_count, 2)
 
     @patch("anthropic.Anthropic")
@@ -159,6 +171,10 @@ class LocalDomainServicesTest(unittest.TestCase):
             response = self.client.get(url, headers=headers)
             self.assertEqual((response.status_code, response.json), (500, {"error": "Unable to generate coaching feedback"}))
         self.assertEqual(create.call_count, 2)
+        self.assertEqual(analyse.call_count, 2)
+        self.assertEqual(self.client.get(url + "/summary", headers=headers).json,
+                         {"summary": {"distance": 50000}})
+        self.assertEqual(analyse.call_count, 2)
         create.side_effect = None
         create.return_value = SimpleNamespace(stop_reason="max_tokens")
         response = self.client.get(url, headers=headers)

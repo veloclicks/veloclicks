@@ -38,14 +38,14 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
     }
   };
 
-  const handleLoadSummary = async () => {
-    if (summary) return;
+  const handleLoadSummary = async (refresh = false) => {
+    if (summaryLoading || (summary && !refresh)) return;
     try {
       setSummaryLoading(true);
       setSummaryError(null);
       const response = await fetch(
         `${process.env.NEXT_PUBLIC_API_URL}/ai-coach/activity/${activityId}/summary`,
-        { headers: authHeaders }
+        { headers: authHeaders, method: refresh ? 'POST' : 'GET' }
       );
       if (!response.ok) {
         const errorData = await response.json();
@@ -53,6 +53,7 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
       }
       const data = await response.json();
       setSummary(data.summary);
+      setCopied(false);
     } catch (err) {
       setSummaryError(err.message);
     } finally {
@@ -107,23 +108,21 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
           </div>
         ) : (
           <>
-            {insights && (
-              <div className="flex border-b mb-4" style={{ borderColor: colors.border }}>
-                {tabs.map(tab => (
-                  <button
-                    key={tab.id}
-                    onClick={() => handleTabChange(tab.id)}
-                    className="px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors"
-                    style={{
-                      borderColor: activeTab === tab.id ? colors.accent : 'transparent',
-                      color: activeTab === tab.id ? colors.accent : colors.mutedForeground,
-                    }}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="flex border-b mb-4" style={{ borderColor: colors.border }}>
+              {tabs.map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => handleTabChange(tab.id)}
+                  className="px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors"
+                  style={{
+                    borderColor: activeTab === tab.id ? colors.accent : 'transparent',
+                    color: activeTab === tab.id ? colors.accent : colors.mutedForeground,
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
             {activeTab === 'insight' && (
               insights ? (
@@ -179,15 +178,21 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
                 <div className="flex justify-center py-8">
                   <RefreshCw className="h-6 w-6 animate-spin" style={{ color: colors.mutedForeground }} />
                 </div>
-              ) : summaryError ? (
-                <p className="text-sm text-red-500 py-4">{summaryError}</p>
               ) : summary ? (
                 <div className="relative">
+                  <div className="mb-2">
+                    <button type="button" className="text-xs underline"
+                      onClick={() => handleLoadSummary(true)}>
+                      Refresh activity summary
+                    </button>
+                    {summaryError && <p role="alert" className="text-sm text-red-500">{summaryError}</p>}
+                  </div>
                   <button
                     onClick={handleCopySummary}
                     className="absolute top-2 right-2 p-2 rounded-lg transition-colors hover:opacity-80"
                     style={{ backgroundColor: colors.card, border: `1px solid ${colors.border}` }}
                     title="Copy JSON to clipboard"
+                    aria-label="Copy activity summary JSON"
                   >
                     {copied ? (
                       <Check className="h-4 w-4" style={{ color: colors.accent }} />
@@ -201,6 +206,13 @@ const AIInsightsSection = ({ activityId, isPremiumUser, colors }) => {
                   >
                     {JSON.stringify(summary, null, 2)}
                   </pre>
+                </div>
+              ) : summaryError ? (
+                <div className="py-4">
+                  <p role="alert" className="text-sm text-red-500">{summaryError}</p>
+                  <button type="button" className="text-xs underline" onClick={() => handleLoadSummary()}>
+                    Retry loading summary
+                  </button>
                 </div>
               ) : null
             )}

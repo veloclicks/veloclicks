@@ -37,12 +37,16 @@ def generate_coaching(llm_payload: dict) -> tuple[dict, dict]:
     from anthropic import Anthropic
 
     client = Anthropic(api_key=api_key)
+    model = os.environ.get("LLM_MODEL", "claude-sonnet-5")
+    # Sonnet 5 otherwise shares this small budget between thinking and JSON.
+    model_options = {"thinking": {"type": "disabled"}} if model == "claude-sonnet-5" else {}
     response = client.messages.create(
-        model=os.environ.get("LLM_MODEL", "claude-sonnet-5"),
+        model=model,
         max_tokens=1200,
         system=ACTIVITY_COACH_PROMPT,
         messages=[{"role": "user", "content": json.dumps(llm_payload)}],
         output_config={"format": {"type": "json_schema", "schema": FEEDBACK_SCHEMA}},
+        **model_options,
     )
     if response.stop_reason in {"max_tokens", "refusal"}:
         raise ValueError(f"Coaching generation stopped: {response.stop_reason}")
