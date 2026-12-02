@@ -25,3 +25,7 @@ These are reported observations, not independently reproduced defects. Partial H
 ## Scope
 
 Investigation and backlog only. No implementation or deployment authorised by this item.
+
+## Additional evidence — morning commute, 2026-12-02
+
+User-provided analytics payload: activity duration 3605 s, moving time 3152 s, HR coverage 2169 s, HR zone durations 32 + 251 + 368 + 161 + 0 = 812 s. Average power 92 W with power_data_s=0 and null block power values. Block at t_s=3480 reports hr_data_s=2 but both average and maximum HR are null. Investigate whether coverage counts samples or elapsed time and whether null-valued samples contribute to coverage. Raw streams are needed to establish the root cause. The classification is endurance based on average HR 122 bpm, while reported zone distribution places 65.1% in Z3–Z4; verify zone weighting before interpreting this discrepancy.
