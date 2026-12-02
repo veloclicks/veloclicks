@@ -415,7 +415,8 @@ def _build_llm_payload(activity, analytics, user_id: int, identification: dict, 
 
     if workout_type not in ('threshold', 'vo2'):
         whole_ride_metrics['pw_hr_decoupling_pct'] = _pw_hr_decoupling(segments)
-        whole_ride_metrics['power_data_s']         = sum(s.get('power_data_s') or 0 for s in segments)
-        whole_ride_metrics['hr_data_s']            = sum(s.get('hr_data_s')    or 0 for s in segments)
+        if segments:
+            whole_ride_metrics['power_data_s'] = sum(s.get('power_data_s') or 0 for s in segments)
+            whole_ride_metrics['hr_data_s'] = sum(s.get('hr_data_s') or 0 for s in segments)
 
     return payload

@@ -11,6 +11,9 @@ from app.models.strava import Activity
 from app.models.user import MembershipType, User
 
 
+PAYLOAD_VERSION = 2  # Coverage fields changed from sample counts to elapsed seconds.
+
+
 class CoachingError(Exception):
     """A coaching failure with the status used by the existing HTTP API."""
 
@@ -35,8 +38,11 @@ def _activity_payload(user_id: int, activity_id: int, *, refresh: bool = False) 
     """Save a prepared payload before any provider call, and reuse it on retry."""
     query = ActivityAnalytics.query.filter_by(activity_id=activity_id, user_id=user_id)
     analytics = query.first()
-    if not refresh and analytics and analytics.coaching_payload:
-        return json.loads(analytics.coaching_payload)
+    previous = analytics.coaching_payload if analytics else None
+    if not refresh and previous:
+        cached = json.loads(previous)
+        if cached.get('version') == PAYLOAD_VERSION:
+            return cached['payload']
 
     result = activity_analyser.analyse_activity(user_id, activity_id, mode="llm")
     if not result["success"]:
@@ -45,10 +51,11 @@ def _activity_payload(user_id: int, activity_id: int, *, refresh: bool = False) 
     if not payload:
         raise CoachingError("Failed to assemble activity data", 500)
     # Analysis commits its intermediate results to the shared analytics row.
-    save_query = query if refresh else query.filter(ActivityAnalytics.coaching_payload.is_(None))
-    saved = save_query.update({ActivityAnalytics.coaching_payload: json.dumps(payload)})
+    save_query = query if refresh else query.filter(ActivityAnalytics.coaching_payload == previous)
+    prepared = json.dumps({'version': PAYLOAD_VERSION, 'payload': payload})
+    saved = save_query.update({ActivityAnalytics.coaching_payload: prepared})
     if not saved and not refresh:
-        payload = json.loads(query.one().coaching_payload)
+        payload = json.loads(query.one().coaching_payload)['payload']
     db.session.commit()
     return payload
 

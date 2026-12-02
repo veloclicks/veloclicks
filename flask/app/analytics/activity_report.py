@@ -7,6 +7,7 @@ For interval session structure and classification, see activity_classifier.py.
 import json
 import logging
 import os
+from math import ceil
 from typing import Optional
 
 import pandas as pd
@@ -78,17 +79,23 @@ def generate_activity_report(user_id: str, activity_id: str, interval_seconds: i
 
     df['speed_kph'] = df['speed_ms'] * 3.6
 
-    # Treat zero power as no data — power meters send 0 for dropouts, not null
-    if 'power_w' in df.columns:
-        df['power_w_valid'] = df['power_w'].where(df['power_w'] > 0)
-    else:
-        df['power_w_valid'] = float('nan')
-
-    # Same for HR — 0 bpm is physiologically impossible, treat as missing
-    if 'hr_bpm' in df.columns:
-        df['hr_bpm_valid'] = df['hr_bpm'].where(df['hr_bpm'] > 0)
-    else:
-        df['hr_bpm_valid'] = float('nan')
+    # Estimate elapsed coverage from timestamps, limiting each sample to the
+    # normal recording cadence so pauses or dropouts don't become covered time.
+    df = df.sort_values('elapsed_s')
+    timestamps = df['elapsed_s'].astype(int)
+    cadence = ceil(timestamps.diff().dropna().median()) if len(df) > 1 else 0
+    seconds = pd.RangeIndex(timestamps.iloc[0], timestamps.iloc[-1])
+    signals = df.set_index('elapsed_s')[['power_w', 'hr_bpm', 'moving']]
+    source = pd.Series(timestamps.to_numpy(), index=timestamps)
+    recent = (seconds.to_series() - source.reindex(seconds, method='ffill')) < cadence
+    per_second = signals.reindex(seconds, method='ffill')
+    coverage = pd.DataFrame({
+        'power_data_s': per_second['power_w'].ge(0) & recent,
+        'hr_data_s': per_second['hr_bpm'].gt(0) & recent,
+        'moving_time_s': per_second['moving'].eq(True) & recent,
+    }).groupby(seconds // interval_seconds).sum()
+    coverage = coverage.loc[coverage.any(axis=1)]
+    df['hr_bpm'] = df['hr_bpm'].where(df['hr_bpm'].gt(0))
 
     if df['power_w'].notna().any():
         max_s = int(df['elapsed_s'].max())
@@ -115,10 +122,8 @@ def generate_activity_report(user_id: str, activity_id: str, interval_seconds: i
         avg_power_w      = ('power_w',       'mean'),
         max_power_w      = ('power_w',       'max'),
         norm_power_w     = ('power_w_np',    norm_power),
-        power_data_s     = ('power_w_valid',  'count'),
         avg_hr_bpm       = ('hr_bpm',        'mean'),
         max_hr_bpm       = ('hr_bpm',        'max'),
-        hr_data_s        = ('hr_bpm_valid',   'count'),
         avg_cadence_rpm  = ('cadence_rpm',   'mean'),
         max_cadence_rpm  = ('cadence_rpm',   'max'),
         avg_speed_kph    = ('speed_kph',     'mean'),
@@ -126,8 +131,12 @@ def generate_activity_report(user_id: str, activity_id: str, interval_seconds: i
         avg_gradient_pct = ('gradient_pct',  'mean'),
         max_gradient_pct = ('gradient_pct',  'max'),
         elapsed_start_s  = ('elapsed_s',     'min'),
-        moving_time_s    = ('moving',        'sum'),
-    ).reset_index()
+    ).join(coverage, how='outer')
+    agg['elapsed_start_s'] = agg['elapsed_start_s'].fillna(agg.index.to_series() * interval_seconds)
+    agg[['power_data_s', 'hr_data_s', 'moving_time_s']] = agg[
+        ['power_data_s', 'hr_data_s', 'moving_time_s']
+    ].fillna(0)
+    agg = agg.rename_axis('interval_idx').reset_index()
 
     # moving_time_s: null if Strava didn't provide the stream (sum of all-NaN = 0, indistinguishable from stopped)
     if 'moving' not in streams:
@@ -135,7 +144,7 @@ def generate_activity_report(user_id: str, activity_id: str, interval_seconds: i
 
     if df['distance_m'].notna().any():
         dist = df.groupby('interval_idx')['distance_m'].agg(['min', 'max'])
-        agg['distance_km'] = ((dist['max'] - dist['min']) / 1000).values
+        agg['distance_km'] = ((dist['max'] - dist['min']) / 1000).reindex(agg['interval_idx']).to_numpy()
     else:
         agg['distance_km'] = float('nan')
 
@@ -144,7 +153,7 @@ def generate_activity_report(user_id: str, activity_id: str, interval_seconds: i
             deltas = altitudes.diff().dropna()
             return deltas[deltas > 0].sum()
         elev = df.groupby('interval_idx', group_keys=False)['altitude_m'].apply(elevation_gain)
-        agg['elevation_gain_m'] = elev.values
+        agg['elevation_gain_m'] = elev.reindex(agg['interval_idx']).to_numpy()
     else:
         agg['elevation_gain_m'] = float('nan')
 

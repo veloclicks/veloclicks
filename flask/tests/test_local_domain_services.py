@@ -119,6 +119,9 @@ class LocalDomainServicesTest(unittest.TestCase):
             stop_reason="end_turn",
         )
         url = "/ai-coach/activity/42"
+        with self.app.app_context():
+            ActivityAnalytics.query.one().coaching_payload = '{"hr_data_s": 400}'
+            db.session.commit()
         saved_response = self.client.get(url + "/saved", headers=headers)
         self.assertEqual((saved_response.status_code, saved_response.json), (200, {"coaching": None}))
         self.assertTrue(saved_response.cache_control.no_store)
