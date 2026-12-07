@@ -1,0 +1,24 @@
+# Analytics data quality — implementation task
+Date: 2026-12-07
+Related backlog: delivery/backlog/20261202_activity_analytics_data_quality.md
+
+## Objective
+Correct deterministic activity analytics before exposing them through MCP. Preserve domain boundaries and existing API compatibility where possible. Inspect current main and existing tests before editing.
+
+## Requirements and acceptance criteria
+1. Coverage and zones: inspect activity_report.py, activity_power.py and activity_analyser.py. Reporting already contains elapsed-time coverage logic; verify rather than replace blindly. Ensure HR and measured power coverage use elapsed seconds, not sample counts, with consistent gap handling. Populate whole-ride coverage for interval as well as endurance workouts, including long workouts without fine-grained series. Zone totals must reconcile with valid classified coverage; document missing/unclassified time and whether sweet spot overlaps ordinary power zones. Percentages must not double count overlapping zones. Address stale persisted zone metrics with a safe recomputation/versioning strategy; do not mutate production data in this task.
+2. Power provenance: inspect Strava ingestion/model and device_watts or equivalent evidence. Distinguish measured, estimated and unavailable power. Retain estimates only with explicit provenance; do not use estimates silently for FTP, NP, TSS, power zones or power-based classification. Do not infer measured power from average watts alone.
+3. Completion: activity_derivations.compute_advanced_metrics currently sets completed_as_intended false for cadence decline >5 rpm even with constant power. Actual adherence requires a known prescribed workout; return unknown/null when prescription unavailable, and expose observed execution separately. Do not infer failure or success solely from cadence or power fade. Preserve/document compatibility with consumers.
+4. Cadence: report observed change neutrally. Do not assert neuromuscular fatigue from cadence alone or classify a 5 rpm decline as collapse. Review downstream flag names and coaching payload semantics. Also avoid asserting controlled cardiovascular strain or inadequate HR response solely from generic thresholds.
+5. Recovery: trace actual recovery structures from classifier to derivations; determine why after_rep filter produces null despite recorded recovery. Pair each work rep with its actual subsequent inter-rep recovery; exclude warmup/cooldown and unmatched final rep. Use end-of-work and end-of-recovery HR (with documented sampling window and duration), report numerical drops and durations; avoid unsupported fast/slow fitness judgments across differing recovery durations/intensities. Missing HR remains unknown.
+6. Check timestamp alignment in interval snapshots: filtered value arrays currently indexed by unfiltered timestamp positions. Preserve alignment when samples missing; add regression test. Investigate power curve anomaly (2025-10-11 10-min best exceeds 8-min best) without assuming root cause; correct if reproducible, otherwise document separately.
+
+## Regression cases
+- 2026-12-05 Mount Goode -4: three 719s reps at 200 W each; avg HR 138/143/145; cadence 96/90/89; 4-minute recoveries around 84–85 W; HR falls to approximately 112 and 117 bpm near recovery ends. No power fade; cadence alone must not imply failed workout. NP 179 W, elapsed 3637s. Historical payload had null whole-ride coverage despite time series.
+- 2026-12-01 evening commute: elapsed 3997s, moving 3817s; reported HR coverage 2460 and zone seconds sum 916; average watts 67 with no measured power stream. These are observations, not verified true coverage. Reproduce using original streams if available.
+- 2025-10-11 Tunemah -2: reported reps 211/204/202 W, cadence 81/75/71, HR 145/145/146. Variable prescribed intensity and interruptions; do not infer adherence without prescription.
+- Synthetic fixtures: regular 1Hz, irregular timestamps, gaps, missing/zero HR, absent power, measured zero power, estimated power, overlapping zones, unmatched recoveries, missing cadence, interval and endurance payloads. Assert numerical results, not just field presence.
+- Use existing test_activity_report_coverage.py and test_interval_regression_laps.py where appropriate. Run relevant tests and full available suite; report commands/results and any unavailable dependencies. If actual ride streams unavailable, explicitly state synthetic tests are not reproduction.
+
+## Delivery
+Inspect callers and schema compatibility; update documentation and tests. Keep fixes scoped; no MCP implementation, unrelated refactor, deployment or production data changes. Review existing cached analytics/coaching behavior and document how to regenerate affected outputs safely. Report changed files, root causes, decisions, tests, remaining limitations and exact local verification steps. Do not deploy. 
