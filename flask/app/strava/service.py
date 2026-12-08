@@ -74,6 +74,25 @@ def get_activity_streams(user_id, activity_id, stream_types=None):
     return strava_client.fetch_streams(access_token, activity_id, stream_types)
 
 
+def get_power_source(user_id: int, activity_id: int, average_watts: float | None = None) -> str:
+    """Resolve historical and new rides against Strava's explicit device metadata."""
+    access_token = strava_utils.get_access_token(user_id)
+    if not access_token:
+        return 'unavailable'
+    try:
+        detail = strava_client.fetch_power_metadata(access_token, activity_id)
+    except strava_client.StravaFailure as error:
+        logging.warning("Power metadata unavailable for activity %s (%s)", activity_id, error.reason)
+        return 'unavailable'
+    if detail.get('device_watts') is True:
+        return 'measured'
+    if detail.get('device_watts') is False and (
+        detail.get('average_watts') is not None or average_watts is not None
+    ):
+        return 'estimated'
+    return 'unavailable'
+
+
 def get_activity_laps(user_id, activity_id):
     """Get lap data from Strava, handling token refresh."""
     access_token = strava_utils.get_access_token(user_id)

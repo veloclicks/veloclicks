@@ -136,3 +136,17 @@ def fetch_laps(access_token, activity_id):
     except Exception as e:
         logging.error(f"fetch_laps() exception: {e}")
         return None
+
+
+def fetch_power_metadata(access_token: str, activity_id: int) -> dict:
+    """Read device-watt evidence and average power from Strava's activity detail."""
+    response = _request(
+        'GET', f'https://www.strava.com/api/v3/activities/{activity_id}',
+        headers={'Authorization': f'Bearer {access_token}'},
+    )
+    if not response.ok:
+        raise StravaFailure('upstream')
+    data = _json(response)
+    if not isinstance(data, dict):
+        raise StravaFailure('upstream')
+    return data

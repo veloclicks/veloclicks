@@ -4,7 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import Navigation from '../../../components/Navigation';
 import { ArrowLeft, MapPin, Clock, Zap, TrendingUp, Heart, Thermometer, Eye, EyeOff, Activity, RefreshCw, User, Map, BarChart3 } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { AreaChart, Area, LineChart, Line, Legend, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { useAuth } from '../../../contexts/AuthContext';
 import { getDemoActivityDetails } from '../../../data/demoActivityDetails';
 import AIInsightsSection from '../../../components/AIInsightsSection';
@@ -36,6 +36,7 @@ const ActivityDetailPage = () => {
   const [activity, setActivity] = useState(null);
   const [activityToken, setActivityToken] = useState(null);
   const [routeStreams, setRouteStreams] = useState(null);
+  const [streamsLoading, setStreamsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [hoveredIndex, setHoveredIndex] = useState(null); // For map-elevation sync
@@ -55,6 +56,7 @@ const ActivityDetailPage = () => {
     setActivity(null);
     setActivityToken(null);
     setRouteStreams(null);
+    setStreamsLoading(false);
     setPowerMetricsStatus(null);
     setPowerMetricsAttempt(0);
 
@@ -87,18 +89,21 @@ const ActivityDetailPage = () => {
         if (signal.aborted) return;
         setActivity(data);
         setActivityToken(authToken);
+        setStreamsLoading(true);
         setLoading(false);
 
-        // Fetch route streams for map and optimized elevation profile
+        // Fetch route and sensor streams together to keep the same sample indices.
         try {
-          // Fetch basic streams for map (latlng only needed)
-          const streamsResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}/streams?types=latlng`, {
+          const streamTypes = data.power_source === 'measured' ? 'latlng,time,heartrate,watts' : 'latlng,time,heartrate';
+          const streamsResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}/streams?types=${streamTypes}`, {
             headers: authHeaders, signal,
           });
           if (streamsResponse.ok) {
             const streamsData = await streamsResponse.json();
             if (!signal.aborted) setRouteStreams(streamsData);
           }
+
+          if (!signal.aborted) setStreamsLoading(false);
 
           // Fetch optimized elevation profile data
           const elevationResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/activity/${activityId}/elevation-profile`, {
@@ -113,7 +118,7 @@ const ActivityDetailPage = () => {
           }
         } catch (streamsError) {
           if (!signal.aborted) console.warn('Failed to fetch route streams:', streamsError);
-          // Don't set error - just means no GPS data available
+          if (!signal.aborted) setStreamsLoading(false);
         }
       } catch (err) {
         if (signal.aborted) return;
@@ -295,6 +300,7 @@ const ActivityDetailPage = () => {
     foreground: 'hsl(210, 25%, 96.5%)',
     primary: 'hsl(207, 44%, 49%)',
     accent: 'hsl(16, 100%, 66%)',
+    heartRate: 'hsl(347, 84%, 75%)',
     chart3: 'hsl(173, 58%, 39%)',
     muted: 'hsl(210, 10%, 25%)',
     mutedForeground: 'hsl(210, 15%, 65%)',
@@ -336,6 +342,43 @@ const ActivityDetailPage = () => {
       </div>
     );
   }
+
+  const sensorSamples = useMemo(() => {
+    const time = routeStreams?.time?.data ?? [];
+    const hr = routeStreams?.heartrate?.data ?? [];
+    const watts = activity?.power_source === 'measured' ? routeStreams?.watts?.data ?? [] : [];
+    const samples = new Map();
+    time.forEach((elapsed, index) => {
+      if (!Number.isFinite(elapsed) || elapsed < 0) return;
+      samples.set(elapsed, {
+        elapsed,
+        hr: Number.isFinite(hr[index]) && hr[index] > 0 ? hr[index] : null,
+        watts: Number.isFinite(watts[index]) && watts[index] >= 0 ? watts[index] : null,
+      });
+    });
+    const aligned = [...samples.values()].sort((a, b) => a.elapsed - b.elapsed);
+    const intervals = aligned.slice(1).map((point, index) => point.elapsed - aligned[index].elapsed);
+    const sortedIntervals = [...intervals].sort((a, b) => a - b);
+    const middle = Math.floor(sortedIntervals.length / 2);
+    const step = sortedIntervals.length % 2 ? sortedIntervals[middle]
+      : (sortedIntervals[middle - 1] + sortedIntervals[middle]) / 2;
+    // Break both lines across recording gaps while retaining true elapsed time.
+    return aligned.flatMap((point, index) => intervals[index] > Math.ceil(step)
+      ? [point, { elapsed: point.elapsed + Math.ceil(step), hr: null, watts: null }]
+      : [point]);
+  }, [activity?.power_source, routeStreams]);
+  const heartRateSamples = sensorSamples.filter(point => point.hr !== null).length;
+  const powerSamples = sensorSamples.filter(point => point.watts !== null).length;
+  const hasHeartRate = heartRateSamples > 0;
+  const hasMeasuredPower = powerSamples > 0;
+
+  const formatElapsed = (seconds) => {
+    const whole = Math.floor(seconds);
+    const minutes = Math.floor(whole / 60);
+    const remainder = String(whole % 60).padStart(2, '0');
+    if (minutes < 60) return `${minutes}:${remainder}`;
+    return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${remainder}`;
+  };
 
   const formatTime = (minutes) => {
     const hours = Math.floor(minutes / 60);
@@ -559,6 +602,40 @@ const ActivityDetailPage = () => {
 
           {/* Right Column - Map and Details */}
           <div className="lg:col-span-2 space-y-6">
+            <section aria-labelledby="sensor-chart-title" className="rounded-lg p-4"
+              style={{ backgroundColor: colors.card, border: `1px solid ${colors.border}` }}>
+              <h3 id="sensor-chart-title" className="mb-3 text-lg font-semibold" style={{ color: colors.foreground }}>
+                Heart Rate and Power
+              </h3>
+              {streamsLoading ? (
+                <p role="status" style={{ color: colors.mutedForeground }}>Loading sensor data…</p>
+              ) : (hasHeartRate || hasMeasuredPower) ? (
+                <div className="h-72 min-w-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={sensorSamples} accessibilityLayer margin={{ top: 8, right: 8, bottom: 8, left: 0 }}>
+                      <CartesianGrid stroke={colors.border} strokeDasharray="3 3" />
+                      <XAxis dataKey="elapsed" type="number" domain={['dataMin', 'dataMax']}
+                        tickFormatter={formatElapsed} tick={{ fill: colors.mutedForeground, fontSize: 12 }}
+                        label={{ value: 'Elapsed time', position: 'insideBottom', offset: -7, fill: colors.mutedForeground }} />
+                      {hasHeartRate && <YAxis yAxisId="hr" width={45} domain={['auto', 'auto']} unit=" bpm"
+                        tick={{ fill: colors.heartRate, fontSize: 11 }} />}
+                      {hasMeasuredPower && <YAxis yAxisId="power" orientation={hasHeartRate ? 'right' : 'left'}
+                        width={48} unit=" W" tick={{ fill: colors.accent, fontSize: 11 }} />}
+                      <Tooltip labelFormatter={formatElapsed}
+                        contentStyle={{ backgroundColor: colors.card, borderColor: colors.border, color: colors.foreground }} />
+                      <Legend verticalAlign="top" />
+                      {hasHeartRate && <Line yAxisId="hr" dataKey="hr" name="Heart rate" unit=" bpm"
+                        stroke={colors.heartRate} strokeWidth={2} dot={heartRateSamples === 1} isAnimationActive={false} />}
+                      {hasMeasuredPower && <Line yAxisId="power" dataKey="watts" name="Measured power" unit=" W"
+                        stroke={colors.accent} strokeWidth={2} dot={powerSamples === 1} isAnimationActive={false} />}
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <p style={{ color: colors.mutedForeground }}>No recorded heart-rate or measured power samples are available.</p>
+              )}
+            </section>
+
             {/* Route Map */}
             <div className="rounded-lg" style={{ backgroundColor: colors.card, border: `1px solid ${colors.border}` }}>
               <div className="p-4 border-b" style={{ borderColor: colors.border }}>

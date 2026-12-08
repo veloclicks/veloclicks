@@ -27,6 +27,10 @@ from app.analytics import activity_classifier
 from app.analytics.activity_derivations import compute_advanced_metrics
 from app.analytics import activity_tss
 from app.analytics import activity_power
+from app.analytics.activity_samples import aligned_samples, elapsed_samples
+from app.models.training_zone import ZoneType
+from app.profile.training_zones import get_user_zones
+from app.strava.service import get_activity_streams, get_power_source
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +76,7 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
           metrics         dict  (mode='full' only)
           console_summary dict  (compact subset for console display)
     """
-    user = User.query.get(user_id)
+    user = db.session.get(User, user_id)
     if not user:
         return {'success': False, 'error': f'User {user_id} not found'}
 
@@ -84,21 +88,26 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
     max_hr = float(user.max_heart_rate) if user.max_heart_rate else None
     activity_date = activity.start_date_local.strftime('%Y-%m-%d') if activity.start_date_local else None
 
-    # ---------------------------------------------------------------------- #
-    # Classification                                                           #
-    # ---------------------------------------------------------------------- #
     try:
-        classified      = activity_classifier.classify_activity(user_id, activity_id)
+        power_source = get_power_source(user_id, activity_id, activity.average_watts)
+        streams = None
+        if mode != 'structure':
+            streams = get_activity_streams(user_id, activity_id, activity_report_module.REPORT_STREAMS) or {}
+        classified = activity_classifier.classify_activity(
+            user_id, activity_id, power_source=power_source, streams=streams,
+        )
         classification  = classified['classification']
         evidence        = classified['evidence']
         evidence_detail = classified['evidence_detail']
         workout_type    = classification['workout_type']
+        is_interval = bool(evidence_detail and evidence_detail.get('sets'))
 
         identification = {
             'activity_id':     str(activity_id),
             'activity_name':   activity.name,
             'activity_date':   activity_date,
             'athlete':         {'ftp': ftp, 'max_hr': max_hr},
+            'power_source':    power_source,
             'classification':  classification,
             'evidence':        evidence,
             'evidence_detail': evidence_detail or None,
@@ -124,18 +133,12 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
     if mode == 'structure':
         return result
 
-    # ---------------------------------------------------------------------- #
-    # Ensure base metrics are computed (full / llm mode)                       #
-    # ---------------------------------------------------------------------- #
-    _ensure_base_metrics(activity, analytics, user_id, activity_id)
-    db.session.refresh(activity)
-    db.session.refresh(analytics)
-
-    # ---------------------------------------------------------------------- #
-    # Metric extraction (full mode)                                            #
-    # ---------------------------------------------------------------------- #
     try:
-        if workout_type in ('threshold', 'vo2'):
+        elapsed = int(activity.elapsed_time or 0)
+        aligned = aligned_samples(streams, activity_report_module.REPORT_COLUMNS, measured=power_source == 'measured')
+        per_second = elapsed_samples(aligned, elapsed)
+        coverage = _ride_coverage(user_id, per_second, elapsed)
+        if is_interval:
             metrics_payload = evidence_detail or {}
 
             sets       = metrics_payload.get('sets', [])
@@ -154,9 +157,15 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
                 )
                 metrics_payload = {**metrics_payload, **advanced}
         else:
-            raw = activity_report_module.generate_activity_report_json(
-                user_id, activity_id, interval_seconds=_block_seconds(activity))
-            metrics_payload = json.loads(raw) if raw else {}
+            metrics_payload = {}
+
+        if not is_interval or _block_seconds(activity) == DETAILED_BLOCK_S:
+            report = activity_report_module.build_activity_report(
+                streams, _block_seconds(activity), measured=power_source == 'measured', per_second=per_second,
+            )
+            if report is not None:
+                metrics_payload = {**metrics_payload, **json.loads(activity_report_module.report_to_json(report))}
+        metrics_payload['coverage'] = coverage
 
         metrics = {
             'activity_id':   str(activity_id),
@@ -181,8 +190,10 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
     # LLM payload assembly (llm mode)                                          #
     # ---------------------------------------------------------------------- #
     try:
-        db.session.refresh(analytics)
-        llm_payload = _build_llm_payload(activity, analytics, user_id, identification, metrics_payload)
+        curve = {}
+        if (activity.moving_time or 0) <= 6 * 3600:
+            curve = activity_power.best_power_by_duration(per_second['power_w'])
+        llm_payload = _build_llm_payload(activity, identification, metrics_payload, curve)
         result['llm_payload'] = llm_payload
     except Exception as e:
         logger.error(f'analyse_activity() llm payload assembly failed for {activity_id}: {e}')
@@ -191,21 +202,28 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
     return result
 
 
-def _ensure_base_metrics(activity, analytics, user_id: int, activity_id: int) -> None:
-    """Compute and persist TSS, time-in-zones, and power curve if not already present."""
-    if not activity.tss:
-        logger.info(f"_ensure_base_metrics() TSS missing for {activity_id} — computing")
-        activity_tss.calculate_tss(user_id, activity_id)
-
-    tiz = analytics.time_in_zones
-    if not tiz or tiz in ('{}', '[]', ''):
-        logger.info(f"_ensure_base_metrics() time_in_zones missing for {activity_id} — computing")
-        activity_power.calculate_power_distribution(user_id, activity_id)
-
-    pc = analytics.power_curve_data
-    if not pc or pc in ('{}', '[]', ''):
-        logger.info(f"_ensure_base_metrics() power_curve missing for {activity_id} — computing")
-        activity_power.calculate_power_curve(user_id, activity_id)
+def _ride_coverage(user_id: int, seconds, elapsed_s: int) -> dict:
+    """Reconcile coverage, classified seconds and uncovered elapsed time per signal."""
+    coverage = {}
+    for name, column, zone_type in (
+        ('power', 'power_w', ZoneType.POWER), ('hr', 'hr_bpm', ZoneType.HEART_RATE),
+    ):
+        signal = seconds[column]
+        valid = int(signal.notna().sum())
+        zones, sweet_spot = activity_power.zone_seconds(
+            signal, get_user_zones(user_id, zone_type) if valid else [],
+        )
+        classified = sum(zones.values())
+        coverage[name] = {
+            'covered_s': valid,
+            'classified_s': classified,
+            'unclassified_s': valid - classified,
+            'missing_s': elapsed_s - valid if elapsed_s else None,
+            'zones_s': zones,
+        }
+        if name == 'power':
+            coverage[name]['sweet_spot_s'] = sweet_spot
+    return coverage
 
 
 def _duration_label(seconds: int) -> str:
@@ -250,13 +268,12 @@ def _pw_hr_decoupling(segments: list) -> float | None:
     return None
 
 
-def _build_llm_payload(activity, analytics, user_id: int, identification: dict, data: dict) -> dict:
+def _build_llm_payload(activity, identification: dict, data: dict, curve: dict) -> dict:
     """
     Assemble a stripped-down, token-efficient payload for LLM coaching.
     """
     classification = identification.get('classification', {})
     athlete        = identification.get('athlete', {})
-    workout_type   = classification.get('workout_type', '')
     ftp            = athlete.get('ftp')
 
     secs = int(activity.elapsed_time or activity.moving_time or 0)
@@ -265,10 +282,13 @@ def _build_llm_payload(activity, analytics, user_id: int, identification: dict, 
     # ------------------------------------------------------------------ #
     # Whole-ride metrics                                                    #
     # ------------------------------------------------------------------ #
-    np_w   = float(activity.weighted_average_watts) if activity.weighted_average_watts else None
-    avg_w  = float(activity.average_watts)          if activity.average_watts          else None
-    vi     = round(np_w / avg_w, 3)                 if np_w and avg_w and avg_w > 0   else None
-    if_val = round(np_w / ftp, 3)                   if np_w and ftp and ftp > 0       else None
+    power_source = identification['power_source']
+    measured = power_source == 'measured'
+    np_w = float(activity.weighted_average_watts) if measured and activity.weighted_average_watts is not None else None
+    avg_w = float(activity.average_watts) if measured and activity.average_watts is not None else None
+    coverage = data['coverage']
+    vi     = round(np_w / avg_w, 3)                 if np_w is not None and avg_w and avg_w > 0   else None
+    if_val = round(np_w / ftp, 3)                   if np_w is not None and ftp and ftp > 0       else None
 
     def _ms_to_kph(ms):
         return round(float(ms) * 3.6, 1) if ms is not None else None
@@ -279,11 +299,13 @@ def _build_llm_payload(activity, analytics, user_id: int, identification: dict, 
     whole_ride_metrics = {
         'activity_duration_s': int(activity.elapsed_time) if activity.elapsed_time else secs,
         'moving_time_s':       int(activity.moving_time) if activity.moving_time else None,
-        'power_data_s':        None,  # filled from segments below (endurance) or left null (intervals)
-        'hr_data_s':           None,  # filled from segments below (endurance) or left null (intervals)
-        'avg_power_w':        _int_or_none(activity.average_watts),
-        'normalised_power_w': _int_or_none(activity.weighted_average_watts),
-        'max_power_w':        _int_or_none(activity.max_watts),
+        'power_data_s':        coverage['power']['covered_s'],
+        'hr_data_s':           coverage['hr']['covered_s'],
+        'power_source':        power_source,
+        'avg_power_w':         _int_or_none(avg_w),
+        'estimated_avg_power_w': _int_or_none(activity.average_watts) if power_source == 'estimated' else None,
+        'normalised_power_w':  _int_or_none(np_w),
+        'max_power_w':         _int_or_none(activity.max_watts) if measured else None,
         'avg_hr_bpm':         _int_or_none(activity.average_heartrate),
         'max_hr_bpm':         _int_or_none(activity.max_heartrate),
         'avg_cadence_rpm':    _int_or_none(activity.average_cadence),
@@ -292,7 +314,7 @@ def _build_llm_payload(activity, analytics, user_id: int, identification: dict, 
         'elevation_gain_m':   _int_or_none(activity.total_elevation_gain),
         'variability_index':  vi,
         'intensity_factor':   if_val,
-        'tss':                round(float(activity.tss), 1) if activity.tss else None,
+        'tss':                activity_tss.power_tss(np_w, ftp, activity.moving_time),
     }
 
     payload = {
@@ -313,53 +335,32 @@ def _build_llm_payload(activity, analytics, user_id: int, identification: dict, 
     # ------------------------------------------------------------------ #
     # Power curve                                                           #
     # ------------------------------------------------------------------ #
-    raw_pc = analytics.power_curve_data
-    if raw_pc and raw_pc not in ('{}', '[]', ''):
-        try:
-            pc_dict = json.loads(raw_pc)
-            # Keys are stored as strings; convert to int for the filter function
-            pc_int  = {int(k): v for k, v in pc_dict.items()}
-            key_pc  = activity_power.get_key_power_curve_durations(pc_int)
-            payload['power_curve'] = [
-                {'duration': _duration_label(k), 'watts': v}
-                for k, v in sorted(key_pc.items())
-            ]
-        except Exception:
-            pass
+    if curve:
+        payload['power_curve'] = [
+            {'duration': _duration_label(k), 'watts': v}
+            for k, v in sorted(activity_power.get_key_power_curve_durations(curve).items())
+        ]
 
-    # ------------------------------------------------------------------ #
-    # Time in power zones (+ percentages)                                   #
-    # ------------------------------------------------------------------ #
-    raw_tiz = analytics.time_in_zones
-    if raw_tiz and raw_tiz not in ('{}', '[]', ''):
-        try:
-            tiz_dict = json.loads(raw_tiz)
-            tiz_s, tiz_pct = _zones_with_pct(tiz_dict)
-            payload['time_in_power_zones_s']   = tiz_s
-            payload['time_in_power_zones_pct'] = tiz_pct
-        except Exception:
-            pass
-
-    # ------------------------------------------------------------------ #
-    # Time in HR zones                                                      #
-    # ------------------------------------------------------------------ #
-    hr_zones = activity_power.calculate_hr_distribution(user_id, activity.id)
-    if hr_zones:
-        hr_s, hr_pct = _zones_with_pct(hr_zones)
-        payload['time_in_hr_zones_s']   = hr_s
-        payload['time_in_hr_zones_pct'] = hr_pct
+    payload['coverage'] = {
+        name: {key: value for key, value in signal.items() if key != 'zones_s'}
+        for name, signal in coverage.items()
+    }
+    for name, signal in coverage.items():
+        if signal['zones_s']:
+            zones, percentages = _zones_with_pct(signal['zones_s'])
+            payload[f'time_in_{name}_zones_s'] = zones
+            payload[f'time_in_{name}_zones_pct'] = percentages
 
     # ------------------------------------------------------------------ #
     # Interval session or endurance time-series                             #
     # ------------------------------------------------------------------ #
     REP_KEEP   = {'rep_number', 'duration_s', 'avg_power_w', 'avg_hr_bpm', 'hr_at_end_bpm', 'avg_cadence_rpm'}
-    WIA_KEEP   = {'hr_lag_s', 'cadence_drop_pct'}
+    WIA_KEEP   = {'hr_lag_s', 'cadence_change_pct'}
     ES_DROP    = {'avg_interval_power_w', 'session_max_power_w', 'avg_end_hr_bpm_last_rep', 'recovery_power_w'}
-    FLAGS_DROP = {'power_fade_flag', 'cadence_collapse_flag', 'insufficient_hr_response_flag', 'late_fatigue_flag'}
 
     block_s = _block_seconds(activity)
 
-    if workout_type in ('threshold', 'vo2'):
+    if data.get('sets'):
         reps = []
         for s in data.get('sets', []):
             for iv in s.get('intervals', []):
@@ -376,17 +377,10 @@ def _build_llm_payload(activity, analytics, user_id: int, identification: dict, 
             'reps':               reps,
             'execution_summary':  {k: v for k, v in raw_es.items()    if k not in ES_DROP},
             'benefit_assessment': data.get('benefit_assessment'),
-            'flags':              {k: v for k, v in raw_flags.items() if k not in FLAGS_DROP},
+            'flags':              raw_flags,
         }
 
-        # Interval sessions only get a time_series when it can be fine-grained
-        segments = []
-        if block_s == DETAILED_BLOCK_S:
-            df = activity_report_module.generate_activity_report(user_id, activity.id, interval_seconds=block_s)
-            if df is not None:
-                segments = json.loads(activity_report_module.report_to_json(df))['intervals']
-    else:
-        segments = data.get('intervals', [])
+    segments = data.get('intervals', [])
 
     if segments:
         payload['time_series_block_s'] = block_s
@@ -413,10 +407,7 @@ def _build_llm_payload(activity, analytics, user_id: int, identification: dict, 
             for seg in segments
         ]
 
-    if workout_type not in ('threshold', 'vo2'):
+    if not data.get('sets'):
         whole_ride_metrics['pw_hr_decoupling_pct'] = _pw_hr_decoupling(segments)
-        if segments:
-            whole_ride_metrics['power_data_s'] = sum(s.get('power_data_s') or 0 for s in segments)
-            whole_ride_metrics['hr_data_s'] = sum(s.get('hr_data_s') or 0 for s in segments)
 
     return payload

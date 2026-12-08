@@ -1,6 +1,8 @@
 import json
 import logging
 import numpy as np
+import pandas as pd
+from sqlalchemy.dialects.postgresql import insert
 from typing import Dict, List, Optional
 
 from app.models import db
@@ -8,7 +10,8 @@ from app.models.strava import Activity
 from app.models.analytics import ActivityAnalytics
 from app.profile.training_zones import get_user_zones
 from app.models.training_zone import ZoneType
-from app.strava.service import get_activity_streams
+from app.analytics.activity_samples import aligned_samples, elapsed_samples
+from app.strava.service import get_activity_streams, get_power_source
 
 logger = logging.getLogger(__name__)
 
@@ -77,205 +80,111 @@ def get_key_power_curve_durations(power_curve: Dict[int, float]) -> Dict[int, fl
     logger.info(f"Filtered power curve from {len(power_curve)} to {len(filtered_curve)} key data points")
     return filtered_curve
 
-#
-# Calculates power curve for an activity
-#
-def calculate_power_curve(user_id: int, activity_id: int) -> Optional[Dict[int, float]]:
-    """
-    Calculate power curve for an activity and save to database.
+POWER_METRICS_VERSION = 2
 
-    Power curve represents the maximum average power the athlete sustained
-    for various durations throughout the activity.
-    """
-    logger.info(f"calculate_power_curve for activity {activity_id}")
-    try:
-        activity = Activity.query.filter_by(id=activity_id, user_id=user_id).first()
-        if not activity:
-            logger.error(f"Activity {activity_id} not found for user {user_id}")
+
+def read_power_metric(raw: str | None) -> dict | None:
+    """Return current cached values, or None for unversioned/stale data."""
+    if raw:
+        try:
+            cached = json.loads(raw)
+        except (TypeError, ValueError):
             return None
+        if isinstance(cached, dict) and cached.get('version') == POWER_METRICS_VERSION:
+            values = cached.get('values')
+            return values if isinstance(values, dict) else None
+    return None
 
-        analytics = ActivityAnalytics.query.filter_by(activity_id=activity_id).first()
-        if not analytics:
-            analytics = ActivityAnalytics(activity_id=activity_id, user_id=user_id)
-            db.session.add(analytics)
 
-        six_hours = 6 * 3600
-        if activity.moving_time and activity.moving_time > six_hours:
-            logger.warning(f"Activity {activity_id} duration ({activity.moving_time}s) exceeds 6hr limit - power curve not supported")
-            analytics.power_curve_data = '{}'
-            db.session.commit()
-            return {}
+def _pack_metric(values: dict) -> str:
+    """Wrap persisted values while keeping API maps independent of storage."""
+    return json.dumps({'version': POWER_METRICS_VERSION, 'values': values})
 
-        streams = get_activity_streams(user_id, activity_id, ['watts', 'time'])
-        if not streams or 'watts' not in streams or 'time' not in streams:
-            analytics.power_curve_data = '{}'
-            db.session.commit()
-            logger.warning(f"No power data available for activity {activity_id}")
-            return {}
 
-        watts_data = streams['watts']['data']
-        time_data = streams['time']['data']
-        logger.info(f"Retrieved {len(watts_data)} power data points for activity {activity_id}")
-
-        if not watts_data or len(watts_data) == 0:
-            analytics.power_curve_data = '{}'
-            db.session.commit()
-            logger.warning(f"Empty power data for activity {activity_id}")
-            return {}
-
-        logger.info(f"Converting {len(watts_data)} power points to numpy array")
-        watts_array = np.array(watts_data, dtype=float)
-        logger.info(f"Numpy conversion successful, calculating power curve")
-
-        activity_duration = time_data[-1] if time_data else len(watts_data)
-        durations = _generate_power_curve_durations(activity_duration)
-
-        logger.info(f"Calculating power curve for activity {activity_id} with {len(durations)} durations.....")
-
-        power_curve = {}
-        cumsum = np.cumsum(np.insert(watts_array, 0, 0))
-
-        for duration in durations:
-            if duration > len(watts_array):
-                continue
-            rolling_avg = (cumsum[duration:] - cumsum[:-duration]) / duration
-            max_power = float(np.max(rolling_avg))
-            power_curve[duration] = round(max_power, 2)
-
-        analytics.power_curve_data = json.dumps(power_curve)
-        db.session.commit()
-
-        logger.info(f"Calculated power curve for activity {activity_id}: {len(power_curve)} data points")
-        return power_curve
-
-    except Exception as e:
-        logger.error(f"Error calculating power curve for activity {activity_id}: {str(e)}")
-        db.session.rollback()
-        return None
-
-#
-# calculates power in zones for an activity
-#
-def calculate_power_distribution(user_id: int, activity_id: int) -> Optional[Dict[str, int]]:
-    """
-    Calculate time spent in each power zone for an activity and save to database.
-    """
-    logger.info(f"calculate_power_distribution for activity {activity_id}")
-    try:
-        activity = Activity.query.filter_by(id=activity_id, user_id=user_id).first()
-        if not activity:
-            logger.error(f"Activity {activity_id} not found for user {user_id}")
-            return None
-
-        analytics = ActivityAnalytics.query.filter_by(activity_id=activity_id).first()
-        if not analytics:
-            analytics = ActivityAnalytics(activity_id=activity_id, user_id=user_id)
-            db.session.add(analytics)
-
-        streams = get_activity_streams(user_id, activity_id, ['watts', 'time'])
-        if not streams or 'watts' not in streams:
-            analytics.time_in_zones = '{}'
-            db.session.commit()
-            logger.warning(f"No power data available for activity {activity_id}")
-            return {}
-
-        watts_data = streams['watts']['data']
-        if not watts_data or len(watts_data) == 0:
-            analytics.time_in_zones = '{}'
-            db.session.commit()
-            logger.warning(f"Empty power data for activity {activity_id}")
-            return {}
-
-        zones = get_user_zones(user_id, ZoneType.POWER)
-        if not zones:
-            logger.warning(f"No power zones configured for user {user_id} - FTP not set")
-            analytics.time_in_zones = '{}'
-            db.session.commit()
-            return {}
-
-        time_in_zones = {zone['name']: 0 for zone in zones}
-
-        for watts in watts_data:
-            if watts is None or watts == 0:
-                continue
-            for zone in zones:
-                min_value = zone.get('min_value', 0)
-                max_value = zone.get('max_value', float('inf'))
-                if min_value <= watts < max_value:
-                    time_in_zones[zone['name']] += 1
-                    break
-
-        analytics.time_in_zones = json.dumps(time_in_zones)
-        db.session.commit()
-
-        logger.info(f"Calculated time in zones for activity {activity_id}: {time_in_zones}")
-        return time_in_zones
-
-    except Exception as e:
-        logger.error(f"Error calculating time in zones for activity {activity_id}: {str(e)}")
-        db.session.rollback()
-        return None
-
-def calculate_hr_distribution(user_id: int, activity_id: int) -> Optional[Dict[str, int]]:
-    """
-    Calculate time spent in each HR zone for an activity.
-
-    Returns {zone_name: seconds_count}.
-    Not persisted — computed on demand for the LLM payload.
-    """
-    logger.info(f"calculate_hr_distribution for activity {activity_id}")
-    try:
-        streams = get_activity_streams(user_id, activity_id, ['heartrate'])
-        if not streams or 'heartrate' not in streams:
-            logger.warning(f"No HR data available for activity {activity_id}")
-            return {}
-
-        hr_data = streams['heartrate']['data']
-        if not hr_data:
-            return {}
-
-        zones = get_user_zones(user_id, ZoneType.HEART_RATE)
-        if not zones:
-            logger.warning(f"No HR zones configured for user {user_id} - max_hr not set")
-            return {}
-
-        time_in_zones = {zone['name']: 0 for zone in zones}
-
-        for hr in hr_data:
-            if hr is None or hr == 0:
-                continue
-            for zone in zones:
-                min_value = zone.get('min_value', 0)
-                max_value = zone.get('max_value', float('inf'))
-                if min_value <= hr < max_value:
-                    time_in_zones[zone['name']] += 1
-                    break
-
-        logger.info(f"Calculated HR time in zones for activity {activity_id}: {time_in_zones}")
-        return time_in_zones
-
-    except Exception as e:
-        logger.error(f"Error calculating HR time in zones for activity {activity_id}: {str(e)}")
+def best_power_by_duration(power: pd.Series) -> dict[int, float]:
+    """Find best average watts in fully covered elapsed-time windows, up to six hours."""
+    if power.empty or not power.notna().any():
         return {}
+    watts = power.to_numpy(dtype=float)
+    valid = np.isfinite(watts)
+    energy = np.cumsum(np.r_[0.0, np.where(valid, watts, 0)])
+    missing = np.cumsum(np.r_[0, ~valid])
+    curve = {}
+    for duration in _generate_power_curve_durations(len(watts)):
+        covered = missing[duration:] == missing[:-duration]
+        if not covered.any():
+            break
+        window_energy = energy[duration:] - energy[:-duration]
+        curve[duration] = round(float(window_energy[covered].max() / duration), 2)
+    return curve
 
 
-#
-# main method for calculating activity power metrics
-#
-def calculate_power_metrics(user_id: int, activity_id: int) -> Dict[str, Optional[Dict]]:
-    """
-    Orchestrator: calculate power curve and time in zones for an activity.
-    """
-    logger.info(f"Calculating power metrics for activity {activity_id}")
+def zone_seconds(signal: pd.Series, zones: list[dict]) -> tuple[dict, int | None]:
+    """Return exclusive zone seconds and a separate, overlapping sweet spot total."""
+    seconds = signal.value_counts()
+    unassigned = seconds.copy()
+    distribution = {}
+    sweet_spot_s = None
+    for zone in zones:
+        name = zone['name']
+        source = seconds if name == 'sweet_spot' else unassigned
+        within = (source.index >= zone['min_value']) & (source.index < zone['max_value'])
+        total = int(source.loc[within].sum())
+        if name == 'sweet_spot':
+            sweet_spot_s = total
+        else:
+            distribution[name] = total
+            unassigned = unassigned.loc[~within]
+    return distribution, sweet_spot_s
 
-    power_curve = calculate_power_curve(user_id, activity_id)
-    logger.info(f"Power curve calculated for {activity_id}")
 
-    time_in_zones = calculate_power_distribution(user_id, activity_id)
-    logger.info(f"Time in zones calculated for {activity_id}")
+def calculate_hr_distribution(user_id: int, activity_id: int) -> dict | None:
+    """Return elapsed HR zone seconds when a time stream is available."""
+    streams = get_activity_streams(user_id, activity_id, ['heartrate', 'time'])
+    if not streams or 'time' not in streams:
+        return None
+    samples = aligned_samples(streams, {'hr_bpm': 'heartrate'}, measured=False)
+    elapsed = elapsed_samples(samples)
+    return zone_seconds(elapsed['hr_bpm'], get_user_zones(user_id, ZoneType.HEART_RATE))[0]
 
+
+def calculate_power_metrics(user_id: int, activity_id: int) -> dict:
+    """Calculate and persist versioned measured-power metrics for an owned ride."""
+    unavailable = {'power_curve': None, 'time_in_zones': None, 'sweet_spot_s': None}
+    activity = Activity.query.filter_by(id=activity_id, user_id=user_id).first()
+    if not activity:
+        return unavailable
+
+    source = get_power_source(user_id, activity_id, activity.average_watts)
+    if source == 'unavailable':
+        return unavailable
+    if source == 'estimated':
+        return {'power_curve': {}, 'time_in_zones': {}, 'sweet_spot_s': None, 'power_source': source}
+    streams = get_activity_streams(user_id, activity_id, ['watts', 'time'])
+    if not streams or not streams.get('time', {}).get('data'):
+        return unavailable
+    samples = aligned_samples(streams, {'power_w': 'watts'}, measured=True)
+    power = elapsed_samples(samples, int(activity.elapsed_time or 0))['power_w']
+    zones, sweet_spot = zone_seconds(power, get_user_zones(user_id, ZoneType.POWER))
+    curve = best_power_by_duration(power) if (activity.moving_time or 0) <= 6 * 3600 else {}
+    try:
+        values = {
+            'power_curve_data': _pack_metric(curve),
+            'time_in_zones': _pack_metric(zones if power.notna().any() else {}),
+        }
+        statement = insert(ActivityAnalytics).values(activity_id=activity_id, user_id=user_id, **values)
+        db.session.execute(statement.on_conflict_do_update(
+            index_elements=[ActivityAnalytics.activity_id], set_=values,
+            where=ActivityAnalytics.user_id == user_id,
+        ))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception("Could not persist power metrics for activity %s", activity_id)
+        return unavailable
     return {
-        'power_curve': power_curve,
-        'time_in_zones': time_in_zones
+        'power_curve': curve,
+        'time_in_zones': zones if power.notna().any() else {},
+        'sweet_spot_s': sweet_spot if power.notna().any() else None,
+        'power_source': source,
     }
-

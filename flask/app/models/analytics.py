@@ -13,8 +13,8 @@ class ActivityAnalytics(db.Model):
 
     classification_data = Column(Text, nullable=True)   # JSON: workout classification + evidence
     execution_data      = Column(Text, nullable=True)   # JSON: interval analysis + execution metrics
-    power_curve_data    = Column(Text, nullable=True)   # JSON: {duration_seconds: max_watts}
-    time_in_zones       = Column(Text, nullable=True)   # JSON: {zone_name: seconds}
+    power_curve_data    = Column(Text, nullable=True)   # Versioned JSON mapping of duration seconds to max watts
+    time_in_zones       = Column(Text, nullable=True)   # Versioned JSON mapping of ordinary zone names to seconds
     coaching_payload    = Column(Text, nullable=True)   # Exact JSON sent to Coach
 
     def __repr__(self):

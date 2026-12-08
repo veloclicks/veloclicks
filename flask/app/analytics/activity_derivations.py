@@ -7,11 +7,10 @@ or detection logic lives here.
 """
 
 import json
-import logging
 
 import pandas as pd
 
-logger = logging.getLogger(__name__)
+from app.analytics.activity_samples import elapsed_samples, rolling_power_30s
 
 
 # ============================================================================ #
@@ -94,61 +93,58 @@ def compute_interval_metrics(
     s = block['start_idx']
     e = block['end_idx'] + 1
 
-    p_vals = [x for x in power_data[s:e] if x is not None]
-    h_vals = [x for x in hr_data[s:e]    if x is not None]
-    c_vals = [x for x in cad_data[s:e]   if x is not None]
     t_vals = time_data[s:e]
+    power = pd.Series(power_data[s:e], dtype=float).reindex(range(len(t_vals)))
+    hr = pd.Series(hr_data[s:e], dtype=float).reindex(range(len(t_vals)))
+    cadence = pd.Series(cad_data[s:e], dtype=float).reindex(range(len(t_vals)))
+    power = power.where(power.ge(0))
+    hr = hr.where(hr.gt(0))
+    samples = pd.DataFrame({
+        'power': power.to_numpy(), 'hr': hr.to_numpy(), 'cadence': cadence.to_numpy(),
+    }, index=t_vals)
+    p_vals = power.dropna()
+    h_vals = hr.dropna()
+    c_vals = cadence.dropna()
+    start = time_data[s]
+    end = start + block['duration_s']
 
-    result: dict = {
-        'start_s':    time_data[block['start_idx']],
-        'end_s':      time_data[block['end_idx']],
+    result = {
+        'start_s': start,
+        'end_s': end,
         'duration_s': block['duration_s'],
+        'hr_at_end_bpm': end_heart_rate(samples['hr'], end, start),
     }
 
-    if p_vals:
-        window = min(30, len(p_vals))
-        np_val = round(float(
-            (pd.Series(p_vals).rolling(window=window, min_periods=1).mean() ** 4).mean() ** 0.25
-        ), 0)
-        result['avg_power_w']  = round(sum(p_vals) / len(p_vals), 0)
-        result['max_power_w']  = round(max(p_vals), 0)
-        result['norm_power_w'] = np_val
+    if not p_vals.empty:
+        # Include the block boundary for elapsed accounting without borrowing the next block's wattage.
+        coverage = samples['power'].reindex(sorted(set(t_vals) | {end})).to_frame()
+        rolling = rolling_power_30s(elapsed_samples(coverage)['power']).dropna()
+        result['avg_power_w'] = round(float(p_vals.mean()), 0)
+        result['max_power_w'] = round(float(p_vals.max()), 0)
+        result['norm_power_w'] = round(float(rolling.pow(4).mean() ** 0.25), 0) if not rolling.empty else None
         if is_interval and max_power:
-            result['intensity_pct_of_max'] = round(max(p_vals) / max_power * 100, 1)
+            result['intensity_pct_of_max'] = round(float(p_vals.max()) / max_power * 100, 1)
 
-    if h_vals:
-        result['avg_hr_bpm']    = round(sum(h_vals) / len(h_vals), 0)
-        result['max_hr_bpm']    = round(max(h_vals), 0)
-        result['hr_at_end_bpm'] = round(sum(h_vals[-3:]) / len(h_vals[-3:]), 0)
+    if not h_vals.empty:
+        result['avg_hr_bpm'] = round(float(h_vals.mean()), 0)
+        result['max_hr_bpm'] = round(float(h_vals.max()), 0)
 
-    if c_vals:
-        result['avg_cadence_rpm']  = round(sum(c_vals) / len(c_vals), 0)
-        result['peak_cadence_rpm'] = round(max(c_vals), 0)
+    if not c_vals.empty:
+        result['avg_cadence_rpm'] = round(float(c_vals.mean()), 0)
+        result['peak_cadence_rpm'] = round(float(c_vals.max()), 0)
 
     if is_interval and t_vals:
         snap_s       = snapshot_interval_s(block['duration_s'])
-        start_t      = t_vals[0]
-        end_t        = t_vals[-1]
-        snapshots    = []
-        bucket_start = start_t
-        while bucket_start < end_t:
-            bucket_end = bucket_start + snap_s
-            bp, bh, bc = [], [], []
-            for idx, t in enumerate(t_vals):
-                if bucket_start <= t < bucket_end:
-                    if idx < len(p_vals) and p_vals[idx] is not None:
-                        bp.append(p_vals[idx])
-                    if idx < len(h_vals) and h_vals[idx] is not None:
-                        bh.append(h_vals[idx])
-                    if idx < len(c_vals) and c_vals[idx] is not None:
-                        bc.append(c_vals[idx])
-            if bp or bh or bc:
-                snap: dict = {'t_s': int(bucket_start - start_t)}
-                if bp: snap['avg_power_w'] = round(sum(bp) / len(bp), 0)
-                if bh: snap['hr_bpm']      = round(sum(bh) / len(bh), 0)
-                if bc: snap['cadence_rpm'] = round(sum(bc) / len(bc), 0)
-                snapshots.append(snap)
-            bucket_start = bucket_end
+        snapshots = []
+        # Group complete rows so missing signals never shift a later sample to an earlier bucket.
+        for bucket, rows in samples.groupby((samples.index - start) // snap_s):
+            means = rows.mean().dropna()
+            if not means.empty:
+                field_names = {'power': 'avg_power_w', 'hr': 'hr_bpm', 'cadence': 'cadence_rpm'}
+                snapshots.append({
+                    't_s': int(bucket * snap_s),
+                    **{field_names[key]: round(float(value)) for key, value in means.items()},
+                })
         result['snapshots'] = snapshots
 
         if len(snapshots) >= MIN_SNAPSHOTS_FOR_THIRDS:
@@ -160,23 +156,14 @@ def compute_interval_metrics(
                 vals = [s[field] for s in snaps if field in s]
                 return round(sum(vals) / len(vals), 0) if vals else None
 
-            def _hr_lag(h_vals_local, t_vals_local, max_hr_bpm):
-                if not h_vals_local or not max_hr_bpm:
-                    return None
-                target = max_hr_bpm * 0.90
-                start  = t_vals_local[0]
-                for t, h in zip(t_vals_local, h_vals_local):
-                    if h >= target:
-                        return int(t - start)
-                return None
-
-            def _cadence_drop_pct(c_vals_local, avg_cad):
-                if not c_vals_local or not avg_cad:
-                    return None
-                for i, c in enumerate(c_vals_local):
-                    if c < avg_cad:
-                        return round(i / len(c_vals_local) * 100, 0)
-                return None
+            target = h_vals.max() * 0.90
+            reaching_target = samples.index[samples['hr'].ge(target)]
+            first_cadence = _avg_field(first, 'cadence_rpm')
+            last_cadence = _avg_field(last, 'cadence_rpm')
+            cadence_change_pct = (
+                round((last_cadence - first_cadence) / first_cadence * 100, 1)
+                if first_cadence and last_cadence is not None else None
+            )
 
             result['within_interval_analysis'] = {
                 'power_first_third':   _avg_field(first, 'avg_power_w'),
@@ -185,8 +172,8 @@ def compute_interval_metrics(
                 'hr_last_third':       _avg_field(last,  'hr_bpm'),
                 'cadence_first_third': _avg_field(first, 'cadence_rpm'),
                 'cadence_last_third':  _avg_field(last,  'cadence_rpm'),
-                'hr_lag_s':            _hr_lag(h_vals, t_vals, result.get('max_hr_bpm')),
-                'cadence_drop_pct':    _cadence_drop_pct(c_vals, result.get('avg_cadence_rpm')),
+                'hr_lag_s': int(reaching_target[0] - start) if len(reaching_target) else None,
+                'cadence_change_pct': cadence_change_pct,
             }
 
     return result
@@ -195,6 +182,38 @@ def compute_interval_metrics(
 # ============================================================================ #
 # Cross-rep summary                                                              #
 # ============================================================================ #
+
+END_HR_WINDOW_S = 5
+LAP_BOUNDARY_TOLERANCE_S = 2
+
+
+def end_heart_rate(hr: pd.Series, end_s: float, start_s: float) -> float | None:
+    """Average positive raw HR samples in the final five elapsed seconds of a block."""
+    samples = hr.loc[(hr.index >= max(start_s, end_s - END_HR_WINDOW_S)) & (hr.index < end_s)]
+    samples = samples.loc[samples.gt(0)]
+    return round(float(samples.mean()), 1) if not samples.empty else None
+
+
+def paired_recoveries(intervals: list, recoveries: list) -> list[tuple[dict, dict]]:
+    """Match only an unambiguous recovery between two consecutive retained reps."""
+    by_rep = {}
+    for recovery in recoveries:
+        by_rep.setdefault(recovery.get('after_rep'), []).append(recovery)
+    # Rounded lap durations and indexed start times may differ by a second.
+    pairs = []
+    for rep, next_rep in zip(intervals, intervals[1:]):
+        candidates = by_rep.get(rep.get('rep_number'), []) if rep.get('rep_number') else []
+        matches = [
+            rest for rest in candidates
+            if abs(rep['end_s'] - rest['start_s']) <= LAP_BOUNDARY_TOLERANCE_S
+            and rest['start_s'] < rest['end_s']
+            and abs(rest['end_s'] - next_rep['start_s']) <= LAP_BOUNDARY_TOLERANCE_S
+            and rest.get('avg_power_w') is not None
+        ]
+        if len(matches) == 1:
+            pairs.append((rep, matches[0]))
+    return pairs
+
 
 def compute_interval_summary(intervals: list, recoveries: list) -> dict:
     """
@@ -212,12 +231,12 @@ def compute_interval_summary(intervals: list, recoveries: list) -> dict:
 
     powers    = [iv.get('avg_power_w',      0) for iv in intervals]
     max_pows  = [iv.get('max_power_w',      0) for iv in intervals]
-    cadences  = [iv.get('avg_cadence_rpm',  0) for iv in intervals]
-    peak_cads = [iv.get('peak_cadence_rpm', 0) for iv in intervals]
+    cadences  = [iv.get('avg_cadence_rpm') for iv in intervals]
+    peak_cads = [iv.get('peak_cadence_rpm') for iv in intervals]
     hr_avgs   = [iv.get('avg_hr_bpm')          for iv in intervals]
     hr_maxes  = [iv.get('max_hr_bpm')          for iv in intervals]
     durations = [iv.get('duration_s',       0) for iv in intervals]
-    rest_durs = [r.get('duration_s',        0) for r in recoveries]
+    rest_durs = [r['duration_s'] for _, r in paired_recoveries(intervals, recoveries)]
 
     valid_max_pows  = [x for x in max_pows  if x is not None]
     valid_hr_maxes  = [x for x in hr_maxes  if x is not None]
@@ -228,7 +247,9 @@ def compute_interval_summary(intervals: list, recoveries: list) -> dict:
         'avg_interval_power_w':     round(sum(powers) / len(powers), 0),
         'session_max_power_w':      max(valid_max_pows)  if valid_max_pows  else None,
         'power_decay_w':            round(powers[-1] - powers[0], 0)     if len(powers) > 1    else 0,
-        'cadence_decay_rpm':        round(cadences[-1] - cadences[0], 0) if len(cadences) > 1  else 0,
+        'cadence_decay_rpm':        round(cadences[-1] - cadences[0], 0)
+                                     if len(cadences) > 1 and None not in (cadences[0], cadences[-1])
+                                     else None,
         'avg_hr_progression':       hr_avgs,
         'max_hr_progression':       hr_maxes,
         'avg_cadence_progression':  cadences,
@@ -257,18 +278,9 @@ POWER_PACING_VERY_STEADY_PCT = 3
 POWER_PACING_STEADY_PCT      = 6
 POWER_PACING_FADING_PCT      = 12
 
-# Flag thresholds
-POWER_FADE_FLAG_PCT          = 8    # power_decay as % of avg — beyond this is a flag
-CADENCE_COLLAPSE_RPM         = 5    # absolute cadence drop in rpm
-HR_RESPONSE_MIN_PCT          = 85   # session max HR must reach this % of max to count as adequate
-
-# Trend detection: % change between first and last third of a progression list
-TREND_RISING_PCT             = 3
-TREND_DECLINING_PCT          = -3
-
-# Recovery HR drop thresholds (interval end HR minus recovery avg HR)
-RECOVERY_DROP_FAST_BPM       = 20
-RECOVERY_DROP_ADEQUATE_BPM   = 10
+# Trend detection: % change between first and last third of a progression list.
+TREND_RISING_PCT = 3
+TREND_DECLINING_PCT = -3
 
 # Benefit lookup by workout_type → interval_type
 _BENEFIT_LOOKUP = {
@@ -283,11 +295,11 @@ _BENEFIT_LOOKUP = {
 }
 
 
-def _progression_trend(values: list) -> str:
-    """Return 'rising', 'stable', or 'declining' for a list of per-rep values."""
+def _progression_trend(values: list) -> str | None:
+    """Describe the direction across observed rep values when two or more are available."""
     valid = [v for v in (values or []) if v is not None]
     if len(valid) < 2:
-        return 'stable'
+        return None
     third     = max(1, len(valid) // 3)
     first_avg = sum(valid[:third]) / third
     last_avg  = sum(valid[-third:]) / third
@@ -338,8 +350,10 @@ def compute_advanced_metrics(
     else:
         decay_pct = 0
 
-    if power_decay >= 0 or decay_pct < POWER_PACING_VERY_STEADY_PCT:
+    if decay_pct < POWER_PACING_VERY_STEADY_PCT:
         power_pacing = 'very steady'
+    elif power_decay > 0:
+        power_pacing = 'higher in last rep'
     elif decay_pct < POWER_PACING_STEADY_PCT:
         power_pacing = 'steady'
     elif decay_pct < POWER_PACING_FADING_PCT:
@@ -347,42 +361,22 @@ def compute_advanced_metrics(
     else:
         power_pacing = 'significant fade'
 
-    # HR progression label
-    hr_trend = _progression_trend(summary.get('avg_hr_progression', []))
-    hr_progression_label = {
-        'rising':   'progressive rise across reps',
-        'stable':   'stable',
-        'declining': 'peaked early',
-    }[hr_trend]
+    hr_progression_label = _progression_trend(summary.get('avg_hr_progression', []))
+    cadence_trend_label = _progression_trend(summary.get('avg_cadence_progression', []))
 
-    # Cadence trend label
-    cad_trend = _progression_trend(summary.get('avg_cadence_progression', []))
-    cadence_trend_label = {
-        'rising':    'stable to slightly improving',
-        'stable':    'stable',
-        'declining': 'declining',
-    }[cad_trend]
-
-    # Recovery power: avg of inter-rep recovery blocks
-    inter_rep_recoveries = [r for r in recoveries if 'after_rep' in r]
-    rec_powers = [r.get('avg_power_w', 0) for r in inter_rep_recoveries if r.get('avg_power_w')]
-    recovery_power_w = round(sum(rec_powers) / len(rec_powers), 0) if rec_powers else None
-
-    # Recovery HR drop: avg(interval hr_at_end_bpm) - avg(recovery avg_hr_bpm)
-    interval_end_hrs = [iv.get('hr_at_end_bpm') for iv in intervals if iv.get('hr_at_end_bpm')]
-    rec_avg_hrs      = [r.get('avg_hr_bpm')     for r in inter_rep_recoveries if r.get('avg_hr_bpm')]
-    if interval_end_hrs and rec_avg_hrs:
-        avg_end_hr = sum(interval_end_hrs) / len(interval_end_hrs)
-        avg_rec_hr = sum(rec_avg_hrs) / len(rec_avg_hrs)
-        hr_drop    = avg_end_hr - avg_rec_hr
-        if hr_drop >= RECOVERY_DROP_FAST_BPM:
-            recovery_hr_drop = 'fast'
-        elif hr_drop >= RECOVERY_DROP_ADEQUATE_BPM:
-            recovery_hr_drop = 'adequate'
-        else:
-            recovery_hr_drop = 'slow'
-    else:
-        recovery_hr_drop = None
+    recovery_results = []
+    for rep, recovery in paired_recoveries(intervals, recoveries):
+        work_hr = rep.get('hr_at_end_bpm')
+        rest_hr = recovery.get('hr_at_end_bpm')
+        recovery_results.append({
+            'after_rep': rep['rep_number'],
+            'duration_s': recovery['duration_s'],
+            'avg_power_w': recovery.get('avg_power_w'),
+            'work_end_hr_bpm': work_hr,
+            'recovery_end_hr_bpm': rest_hr,
+            'hr_drop_bpm': round(work_hr - rest_hr, 1) if work_hr is not None and rest_hr is not None else None,
+        })
+    recovery_power = [r['avg_power_w'] for r in recovery_results if r['avg_power_w'] is not None]
 
     # Max HR % of athlete max
     session_max_hr_pct = round(max_hr_sess / max_hr * 100, 1) if (max_hr_sess and max_hr) else None
@@ -401,62 +395,21 @@ def compute_advanced_metrics(
         'avg_end_hr_bpm_last_rep':    intervals[-1].get('hr_at_end_bpm') if intervals else None,
         'cadence_trend':              cadence_trend_label,
         'cadence_decay_rpm':          cad_decay,
-        'recovery_power_w':           recovery_power_w,
-        'recovery_hr_drop_pattern':   recovery_hr_drop,
+        'recovery_power_w': round(sum(recovery_power) / len(recovery_power), 1) if recovery_power else None,
+        'recoveries': recovery_results,
+        'recovery_hr_window_s': END_HR_WINDOW_S,
         'work_to_rest_ratio':         summary.get('work_to_rest_ratio'),
     }
 
-    # --- flags ----------------------------------------------------------------
-
-    power_fade_flag      = decay_pct > POWER_FADE_FLAG_PCT and power_decay < 0
-    cadence_collapse_flag = cad_decay < -CADENCE_COLLAPSE_RPM
-    insufficient_hr_flag = (session_max_hr_pct is not None
-                            and session_max_hr_pct < HR_RESPONSE_MIN_PCT
-                            and workout_type in ('vo2', 'threshold'))
-
-    # Late fatigue: last 2 reps both show power AND cadence below session avg
-    late_fatigue_flag = False
-    if len(intervals) >= 3:
-        last_two = intervals[-2:]
-        avg_cad  = summary.get('avg_cadence_progression')
-        session_avg_cad = (sum(avg_cad) / len(avg_cad)) if avg_cad else None
-        if all(
-            iv.get('avg_power_w', avg_power) < avg_power
-            and (session_avg_cad is None or iv.get('avg_cadence_rpm', session_avg_cad) < session_avg_cad)
-            for iv in last_two
-        ):
-            late_fatigue_flag = True
-
-    completed_as_intended = not power_fade_flag and not cadence_collapse_flag
-
-    flags = {
-        'completed_as_intended':          completed_as_intended,
-        'power_fade_flag':                power_fade_flag,
-        'cadence_collapse_flag':          cadence_collapse_flag,
-        'insufficient_hr_response_flag':  insufficient_hr_flag,
-        'late_fatigue_flag':              late_fatigue_flag,
-    }
-
-    # --- benefit_assessment ---------------------------------------------------
-
-    key = (workout_type, interval_type)
-    primary, secondary = _BENEFIT_LOOKUP.get(key) or _BENEFIT_LOOKUP.get((workout_type, None), ('aerobic development', 'fitness'))
-
-    limiting_parts = []
-    if hr_trend == 'rising':
-        limiting_parts.append('cardiovascular strain rose progressively but remained controlled')
-    if power_fade_flag:
-        limiting_parts.append('power output declined across reps')
-    if cadence_collapse_flag:
-        limiting_parts.append('neuromuscular fatigue evident in cadence')
-    if insufficient_hr_flag:
-        limiting_parts.append('HR response was lower than expected for this intensity')
-    limiting_factor = '; '.join(limiting_parts) if limiting_parts else 'none identified'
-
+    # Workout prescriptions are not currently available from the activity source.
+    flags = {'completed_as_intended': None}
+    primary, secondary = _BENEFIT_LOOKUP.get((workout_type, interval_type)) or _BENEFIT_LOOKUP.get(
+        (workout_type, None), ('aerobic development', 'fitness')
+    )
     benefit_assessment = {
-        'primary_benefit':   primary,
+        'primary_benefit': primary,
         'secondary_benefit': secondary,
-        'limiting_factor':   limiting_factor,
+        'limiting_factor': None,
     }
 
     return {

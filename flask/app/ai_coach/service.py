@@ -11,7 +11,7 @@ from app.models.strava import Activity
 from app.models.user import MembershipType, User
 
 
-PAYLOAD_VERSION = 2  # Coverage fields changed from sample counts to elapsed seconds.
+PAYLOAD_VERSION = 3  # Reconciled coverage, power provenance and observed execution.
 
 
 class CoachingError(Exception):

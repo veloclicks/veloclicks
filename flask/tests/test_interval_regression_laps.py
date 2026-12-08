@@ -114,3 +114,62 @@ def test_missing_optional_lap_metrics_do_not_crash_summary():
     result = _structure_from_laps(laps)
     assert result['is_interval_session']
     assert result['interval_count'] == 3
+
+
+def test_interval_snapshots_keep_each_signal_at_its_original_timestamp():
+    from app.analytics.activity_derivations import compute_interval_metrics
+
+    metrics = compute_interval_metrics(
+        {"start_idx": 0, "end_idx": 3, "duration_s": 25},
+        [100, None, 300, 500], [0, 10, 15, 24],
+        [0, None, 150, 170], [None, 80, None, 100], 500, is_interval=True,
+    )
+    assert metrics["snapshots"] == [
+        {"t_s": 0, "avg_power_w": 100, "cadence_rpm": 80},
+        {"t_s": 15, "avg_power_w": 400, "hr_bpm": 160, "cadence_rpm": 100},
+    ]
+    assert metrics["hr_at_end_bpm"] == 170
+
+
+def test_recoveries_include_set_breaks_and_require_matching_timed_reps():
+    from app.analytics.activity_derivations import compute_advanced_metrics
+
+    laps = [lap(350, 85), lap(719, 200), lap(240, 84), lap(719, 200),
+            lap(330, 85), lap(719, 200), lap(300, 70)]
+    result = _structure_from_laps(laps)
+    intervals = [rep for group in result["sets"] for rep in group["intervals"]]
+    recoveries = [rest for group in result["sets"] for rest in group["recoveries"]]
+    assert len(result["sets"]) == 2
+    assert [rest["duration_s"] for rest in recoveries] == [240, 330]
+    assert result["summary"]["avg_rest_duration_s"] == 285
+    intervals[0]["hr_at_end_bpm"] = 147
+    recoveries[0]["hr_at_end_bpm"] = 112
+    recoveries.append({"after_rep": 3, "start_s": intervals[-1]["end_s"],
+                       "end_s": intervals[-1]["end_s"] + 300, "duration_s": 300,
+                       "avg_power_w": 70, "hr_at_end_bpm": 90})
+    recoveries.append({"start_s": 0, "end_s": 350, "duration_s": 350})
+    metrics = compute_advanced_metrics(intervals, recoveries, result["summary"],
+                                       "threshold", "type_i", 220, 180)
+    observed = metrics["execution_summary"]["recoveries"]
+    assert [(rest["duration_s"], rest["hr_drop_bpm"]) for rest in observed] == [(240, 35), (330, None)]
+    assert metrics["flags"]["completed_as_intended"] is None
+
+
+def test_variable_reps_without_prescription_leave_adherence_unknown():
+    from app.analytics.activity_derivations import compute_advanced_metrics
+
+    laps = [lap(360, 90), lap(719, 211), lap(240, 84), lap(719, 204),
+            lap(240, 84), lap(719, 202), lap(360, 75)]
+    for i, rpm in zip((1, 3, 5), (81, 75, 71)):
+        laps[i]["average_cadence"] = rpm
+    result = _structure_from_laps(laps)
+    intervals = [rep for group in result["sets"] for rep in group["intervals"]]
+    recoveries = [rest for group in result["sets"] for rest in group["recoveries"]]
+    metrics = compute_advanced_metrics(intervals, recoveries, result["summary"],
+                                       "threshold", "type_i", 220, 190)
+    observed = metrics["execution_summary"]
+    assert observed["power_decay_w"] == -9
+    assert observed["cadence_decay_rpm"] == -10
+    assert metrics["flags"]["completed_as_intended"] is None
+    assert metrics["benefit_assessment"]["limiting_factor"] is None
+    assert all(rest["hr_drop_bpm"] is None for rest in observed["recoveries"])

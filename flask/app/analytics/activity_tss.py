@@ -4,9 +4,17 @@ from typing import Optional
 
 from app.models import db
 from app.models.strava import Activity
-from app.strava.service import get_activity_streams
+from app.analytics.activity_samples import aligned_samples, elapsed_samples
+from app.strava.service import get_activity_streams, get_power_source
 
 logger = logging.getLogger(__name__)
+
+
+def power_tss(normalized_power: float | None, ftp: float | None, moving_s: float | None) -> float | None:
+    """Calculate TSS from verified measured normalized power and moving seconds."""
+    if normalized_power is None or not ftp or ftp <= 0 or not moving_s or moving_s <= 0:
+        return None
+    return round(float(moving_s) / 3600 * (float(normalized_power) / float(ftp)) ** 2 * 100, 1)
 
 
 def calculate_tss(user_id: int, activity_id: int, calculation_method: str = 'power') -> Optional[float]:
@@ -47,36 +55,17 @@ def calculate_tss(user_id: int, activity_id: int, calculation_method: str = 'pow
             logger.error(f"User {user_id} not found")
             return None
 
-        use_power = False
-        use_hr = False
-
         if calculation_method == 'power':
-            use_power = True
-        elif calculation_method == 'hr':
-            use_hr = True
-        else:
-            logger.error(f"Invalid calculation_method: {calculation_method}. Use 'power' or 'hr'")
-            return None
-
-        if use_power:
-            if not activity.weighted_average_watts or not user.ftp:
-                logger.warning(f"Power-based TSS requested but data missing (NP={activity.weighted_average_watts}, FTP={user.ftp})")
+            if get_power_source(user_id, activity_id, activity.average_watts) != 'measured':
                 return None
-            else:
-                normalized_power = float(activity.weighted_average_watts)
-                ftp = float(user.ftp)
-                duration_seconds = float(activity.moving_time) if activity.moving_time else 0
-
-                if duration_seconds > 0 and ftp > 0:
-                    intensity_factor = normalized_power / ftp
-                    tss = (duration_seconds * normalized_power * intensity_factor) / (ftp * 3600) * 100
-                    activity.tss = round(tss, 1)
-                    db.session.commit()
-                    logger.info(f"Calculated power-based TSS for activity {activity_id}: {tss:.1f} (NP={normalized_power}W, FTP={ftp}W, IF={intensity_factor:.3f})")
-                    return round(tss, 1)
-
-        if use_hr:
-            logger.info(f"Using HR-based TSS for activity {activity_id}")
+            result = power_tss(activity.weighted_average_watts, user.ftp, activity.moving_time)
+            if result is not None:
+                activity.tss = result
+                db.session.commit()
+            return result
+        if calculation_method != 'hr':
+            logger.error("Invalid calculation_method: %s", calculation_method)
+            return None
 
         streams = get_activity_streams(user_id, activity_id, ['heartrate', 'time'])
         if not streams or 'heartrate' not in streams or 'time' not in streams:
@@ -85,28 +74,10 @@ def calculate_tss(user_id: int, activity_id: int, calculation_method: str = 'pow
             logger.warning(f"No heart rate data available for activity {activity_id}")
             return 0.0
 
-        hr_data = streams['heartrate']['data']
-        time_data = streams['time']['data']
+        samples = aligned_samples(streams, {'hr': 'heartrate'}, measured=False)
+        hr_data = elapsed_samples(samples, int(activity.elapsed_time or 0))['hr'].dropna()
 
-        if not isinstance(hr_data, list):
-            logger.error(f"Heart rate data is not a list for activity {activity_id}: type={type(hr_data)}, value={hr_data}")
-            activity.tss = 0.0
-            db.session.commit()
-            return 0.0
-
-        if not hr_data or len(hr_data) == 0:
-            activity.tss = 0.0
-            db.session.commit()
-            logger.warning(f"Empty heart rate data for activity {activity_id}")
-            return 0.0
-
-        from app.models.user import User
-        user = User.query.filter_by(id=user_id).first()
-        if not user:
-            logger.error(f"User {user_id} not found")
-            return None
-
-        if not user.max_heart_rate or not user.resting_heart_rate:
+        if not user.max_heart_rate or not user.resting_heart_rate or user.max_heart_rate <= user.resting_heart_rate:
             logger.warning(f"User {user_id} missing max_heart_rate or resting_heart_rate")
             activity.tss = 0.0
             db.session.commit()
@@ -118,8 +89,6 @@ def calculate_tss(user_id: int, activity_id: int, calculation_method: str = 'pow
 
         trimp_total = 0.0
         for hr in hr_data:
-            if hr is None or hr <= 0:
-                continue
             hr_fraction = (hr - resting_hr) / (max_hr - resting_hr)
             hr_fraction = max(0.0, min(1.2, hr_fraction))
             exp_factor = np.exp(exp_multiplier * hr_fraction)

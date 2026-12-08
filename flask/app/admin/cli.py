@@ -204,15 +204,8 @@ def list_activities(user_id, year, month):
         # Normalized Power (weighted_average_watts)
         np_str = f"{int(activity.weighted_average_watts)}W" if activity.weighted_average_watts else "-"
 
-        # Check if power curve exists
-        has_power_curve = False
         analytics = ActivityAnalytics.query.filter_by(activity_id=activity.id).first()
-        if analytics and analytics.power_curve_data:
-            try:
-                power_data = json.loads(analytics.power_curve_data)
-                has_power_curve = len(power_data) > 0
-            except:
-                pass
+        has_power_curve = analytics and activity_power.read_power_metric(analytics.power_curve_data)
         power_curve_str = "Yes" if has_power_curve else "No"
 
         # Truncate name if too long
@@ -228,7 +221,9 @@ def list_activities(user_id, year, month):
     activities_with_tss = sum(1 for a in activities if a.tss is not None and a.tss > 0)
     activities_with_np = sum(1 for a in activities if a.weighted_average_watts is not None)
     analytics_map = {a.activity_id: a for a in ActivityAnalytics.query.filter(ActivityAnalytics.activity_id.in_([a.id for a in activities])).all()}
-    activities_with_power_curve = sum(1 for a in activities if analytics_map.get(a.id) and analytics_map[a.id].power_curve_data and len(analytics_map[a.id].power_curve_data) > 2)
+    activities_with_power_curve = sum(
+        1 for row in analytics_map.values() if activity_power.read_power_metric(row.power_curve_data)
+    )
 
     click.echo(f"With TSS: {activities_with_tss} | With NP: {activities_with_np} | With Power Curve: {activities_with_power_curve}")
     click.echo("=" * 140)
@@ -283,7 +278,10 @@ def calculate_metrics(user_id, year, month, skip_existing):
 
         # Calculate power metrics
         _analytics = ActivityAnalytics.query.filter_by(activity_id=activity.id).first()
-        has_power_data = _analytics and (_analytics.power_curve_data or _analytics.time_in_zones)
+        has_power_data = _analytics and all(
+            activity_power.read_power_metric(getattr(_analytics, field)) is not None
+            for field in ('power_curve_data', 'time_in_zones')
+        )
         if skip_existing and has_power_data:
             click.echo("  [Power] Skipping (already calculated)")
             power_skipped += 1
@@ -380,7 +378,10 @@ def calculate_power(user_id, year, month, skip_existing):
         click.echo(f"\nActivity {activity.id} ({activity_date}): {activity.name}")
 
         _analytics = ActivityAnalytics.query.filter_by(activity_id=activity.id).first()
-        has_power_data = _analytics and (_analytics.power_curve_data or _analytics.time_in_zones)
+        has_power_data = _analytics and all(
+            activity_power.read_power_metric(getattr(_analytics, field)) is not None
+            for field in ('power_curve_data', 'time_in_zones')
+        )
         if skip_existing and has_power_data:
             click.echo("  Skipping (already calculated)")
             skipped += 1

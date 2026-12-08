@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 import os
 import logging
 from dotenv import load_dotenv
@@ -181,12 +182,25 @@ def activity(id):
     if not activity:
         return jsonify({'error': 'Activity not found'}), 404
 
-    data = activity.to_dict()
+    from app.analytics.activity_power import read_power_metric
 
+    data = activity.to_dict()
     analytics = ActivityAnalytics.query.filter_by(activity_id=id, user_id=g.user_id).first()
-    if analytics:
-        data['power_curve_data'] = analytics.power_curve_data
-        data['time_in_zones'] = analytics.time_in_zones
+    for field in ('power_curve_data', 'time_in_zones'):
+        metric = read_power_metric(getattr(analytics, field)) if analytics else None
+        data[field] = json.dumps(metric) if metric is not None else None
+    if data['power_curve_data'] is not None:
+        # Current cache entries are written only for verified device power.
+        source = 'measured'
+    elif any(data[field] is not None for field in ('average_watts', 'weighted_average_watts', 'max_watts')):
+        source = service.get_power_source(g.user_id, id, activity.average_watts)
+    else:
+        source = 'unavailable'
+    data['power_source'] = source
+    data['estimated_avg_power_w'] = data['average_watts'] if source == 'estimated' else None
+    if source != 'measured':
+        for field in ('average_watts', 'weighted_average_watts', 'max_watts'):
+            data[field] = None
 
     return jsonify(data)
 
@@ -298,6 +312,8 @@ def calculate_activity_power_metrics_endpoint(id):
             'time_in_zones_calculated': time_in_zones_available,
             'power_curve_points': len(result['power_curve']) if result['power_curve'] else 0,
             'time_in_zones': result['time_in_zones'] if time_in_zones_available else {},
+            'sweet_spot_s': result['sweet_spot_s'],
+            'power_source': result.get('power_source', 'unavailable'),
         })
     except Exception as e:
         logging.error(f"Error calculating power metrics for activity {id}: {e}")
@@ -322,16 +338,8 @@ def calculate_activity_tss_endpoint(id):
         if tss is None:
             return jsonify({
                 'error': 'Failed to calculate TSS',
-                'message': 'Calculation failed or user missing required heart rate data',
+                'message': 'Measured normalized power, moving time and FTP are required',
             }), 404
-
-        if tss == 0.0:
-            return jsonify({
-                'message': 'TSS calculated (no heart rate data available)',
-                'activity_id': id,
-                'tss': 0.0,
-                'note': 'Activity has no heart rate data',
-            }), 200
 
         return jsonify({'message': 'TSS calculated successfully', 'activity_id': id, 'tss': tss})
 

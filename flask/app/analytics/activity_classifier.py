@@ -23,11 +23,13 @@ import json
 import logging
 from typing import Optional
 
-from app.strava.service import get_activity_streams, get_activity_laps
+from app.strava.service import get_activity_streams, get_activity_laps, get_power_source
+from app.analytics.activity_samples import aligned_samples
 from app.analytics.activity_derivations import (
     _NumpyEncoder,
     compute_interval_metrics,
     compute_interval_summary,
+    end_heart_rate,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,7 +87,9 @@ BIMODAL_MIN_VALLEY_DEPTH        = 0.35
 # Public API                                                                     #
 # ============================================================================ #
 
-def classify_activity(user_id: int, activity_id: int) -> dict:
+def classify_activity(
+    user_id: int, activity_id: int, *, power_source: str | None = None, streams: dict | None = None,
+) -> dict:
     """
     Classify an activity: fetch athlete + activity data, detect interval structure,
     then label workout type.
@@ -98,18 +102,22 @@ def classify_activity(user_id: int, activity_id: int) -> dict:
         }
     """
     import json as _json
+    from app.models.db import db
     from app.models.user import User
     from app.models.strava import Activity
 
     EVIDENCE_DETAIL_KEYS = {'sets', 'summary', 'intervals'}
 
     # Fetch athlete thresholds needed for zone boundary comparisons
-    user     = User.query.get(user_id)
+    user     = db.session.get(User, user_id)
     activity = Activity.query.filter_by(id=activity_id, user_id=user_id).first()
+
+    if power_source is None:
+        power_source = get_power_source(user_id, activity_id, activity.average_watts) if activity else 'unavailable'
 
     ftp        = float(user.ftp)            if user and user.ftp            else None
     max_hr     = float(user.max_heart_rate) if user and user.max_heart_rate else None
-    np_watts   = float(activity.weighted_average_watts) if activity and activity.weighted_average_watts else None
+    np_watts   = float(activity.weighted_average_watts) if power_source == 'measured' and activity and activity.weighted_average_watts is not None else None
     avg_hr_bpm = float(activity.average_heartrate)      if activity and activity.average_heartrate      else None
     is_indoor  = activity.type == 'VirtualRide'         if activity                                     else False
     moving_time_s = float(activity.moving_time)         if activity and activity.moving_time            else None
@@ -121,6 +129,7 @@ def classify_activity(user_id: int, activity_id: int) -> dict:
     raw = _analyse_activity_structure(
         user_id, activity_id,
         is_indoor=is_indoor, moving_time_s=moving_time_s,
+        measured=power_source == 'measured', streams=streams,
     )
     structure = _json.loads(raw) if raw else {}
 
@@ -170,6 +179,7 @@ def _analyse_activity_structure(
     activity_id:   str,
     is_indoor:     bool = False,
     moving_time_s: Optional[float] = None,
+    *, measured: bool, streams: dict | None = None,
 ) -> str:
     """
     Detect whether an activity is a structured interval session and characterise
@@ -188,21 +198,23 @@ def _analyse_activity_structure(
 
     result: dict = {"activity_id": str(activity_id)}
 
+    if not measured:
+        result.update(is_interval_session=False, confidence='low', detection_method='none')
+        return json.dumps(result)
+
+    if streams is None:
+        streams = get_activity_streams(user_id, activity_id, ['time', 'watts', 'heartrate', 'cadence'])
     laps = get_activity_laps(user_id, activity_id)
     if laps and len(laps) >= 4:
-        lap_structure = _structure_from_laps(laps)
+        hr = aligned_samples(streams or {}, {'hr': 'heartrate'}, measured=True)['hr']
+        lap_structure = _structure_from_laps(laps, hr=hr, times=(streams or {}).get('time', {}).get('data'))
         if lap_structure.get('is_interval_session'):
             logger.info("_analyse_activity_structure() using lap-based detection")
             result.update(lap_structure)
             return json.dumps(result, cls=_NumpyEncoder)
 
     logger.info("_analyse_activity_structure() falling back to power stream detection")
-    streams = get_activity_streams(
-        user_id, activity_id,
-        stream_types=['time', 'watts', 'heartrate', 'cadence']
-    )
-
-    if not streams or 'watts' not in streams:
+    if not streams or 'watts' not in streams or not streams.get('time', {}).get('data'):
         logger.warning("_analyse_activity_structure() no power stream available")
         result.update({
             "is_interval_session": False,
@@ -311,7 +323,7 @@ def _laps_look_like_intervals(laps: list) -> bool:
     return alternating and duration_consistent
 
 
-def _structure_from_laps(laps: list) -> dict:
+def _structure_from_laps(laps: list, *, hr=None, times: list | None = None) -> dict:
     """Reconstruct work bouts from consecutive high-power laps.
 
     TrainerRoad frequently records one effort as multiple laps (e.g. an
@@ -334,23 +346,37 @@ def _structure_from_laps(laps: list) -> dict:
     current = []
     pending_recovery = []
     elapsed_s = 0
-    current_start_s = 0
+    lap_starts = {}
+    for lap in laps:
+        index = lap.get('start_index')
+        lap_starts[id(lap)] = times[index] if times and isinstance(index, int) and 0 <= index < len(times) else elapsed_s
+        elapsed_s = lap_starts[id(lap)] + float(lap.get('elapsed_time') or 0)
+
     def aggregate(parts):
+        """Combine contiguous lap metrics and sample HR at the timed endpoint."""
         duration = sum(float(p.get('elapsed_time') or 0) for p in parts)
         if not duration:
             return None
-        def weighted(key):
+        start = lap_starts[id(parts[0])]
+        end = lap_starts[id(parts[-1])] + float(parts[-1].get('elapsed_time') or 0)
+
+        def weighted(key, *, positive=False):
+            """Average recorded lap values by their elapsed duration."""
             samples = [(float(p[key]), float(p.get('elapsed_time') or 0))
-                       for p in parts if p.get(key) is not None]
+                       for p in parts if p.get(key) is not None and (not positive or p[key] > 0)]
             total = sum(d for _, d in samples)
-            return round(sum(v * d for v, d in samples) / total, 0) if total else 0
+            return round(sum(v * d for v, d in samples) / total, 0) if total else None
+
         return {
+            'start_s': start,
+            'end_s': end,
             'duration_s': duration,
-            'avg_power_w': weighted('average_watts'),
+            'avg_power_w': weighted('average_watts') or 0,
             'max_power_w': max((float(p.get('max_watts') or p.get('average_watts') or 0)
                                 for p in parts), default=None),
-            'avg_hr_bpm': weighted('average_heartrate'),
-            'max_hr_bpm': max((float(p.get('max_heartrate') or 0) for p in parts), default=None),
+            'avg_hr_bpm': weighted('average_heartrate', positive=True),
+            'max_hr_bpm': max((float(p.get('max_heartrate') or 0) for p in parts), default=0) or None,
+            'hr_at_end_bpm': end_heart_rate(hr, end, start) if hr is not None else None,
             'avg_cadence_rpm': weighted('average_cadence'),
         }
 
@@ -363,7 +389,6 @@ def _structure_from_laps(laps: list) -> dict:
                     entry = aggregate(current)
                     if entry:
                         entry['rep_number'] = len(intervals) + 1
-                        entry['start_s'] = current_start_s
                         intervals.append(entry)
                     recovery = aggregate(pending_recovery)
                     if recovery:
@@ -373,17 +398,13 @@ def _structure_from_laps(laps: list) -> dict:
                 else:
                     current.extend(pending_recovery)
                 pending_recovery = []
-            if not current:
-                current_start_s = elapsed_s
             current.append(lap)
         elif current:
             pending_recovery.append(lap)
-        elapsed_s += float(lap.get('elapsed_time') or 0)
     if current:
         entry = aggregate(current)
         if entry:
             entry['rep_number'] = len(intervals) + 1
-            entry['start_s'] = current_start_s
             intervals.append(entry)
 
     # Compare early candidate bouts with the repeated work that follows.
@@ -411,10 +432,14 @@ def _structure_from_power_stream(
     is_indoor:     bool = False,
     moving_time_s: Optional[float] = None,
 ) -> dict:
-    power_data = streams['watts']['data']
-    time_data  = streams['time']['data']
-    hr_data    = streams.get('heartrate', {}).get('data', [None] * len(time_data))
-    cad_data   = streams.get('cadence',   {}).get('data', [None] * len(time_data))
+    samples = aligned_samples(
+        streams, {'power': 'watts', 'hr': 'heartrate', 'cadence': 'cadence'}, measured=True,
+    )
+    time_data = samples.index.tolist()
+    power_data, hr_data, cad_data = (
+        samples[key].astype(object).where(samples[key].notna(), None).tolist()
+        for key in ('power', 'hr', 'cadence')
+    )
 
     if not is_indoor and moving_time_s and moving_time_s > LONG_OUTDOOR_RIDE_S:
         logger.info(
@@ -429,7 +454,7 @@ def _structure_from_power_stream(
         }
 
     sorted_power = sorted(p for p in power_data if p is not None)
-    if not sorted_power:
+    if not sorted_power or sorted_power[-1] <= 0:
         return {"is_interval_session": False, "confidence": "low", "detection_method": "power_stream"}
 
     p95       = sorted_power[int(len(sorted_power) * 0.95)]
@@ -710,11 +735,11 @@ def _group_into_sets(intervals: list, recoveries: list, set_gap_s: int = 300) ->
     rests = []
     for rep in range(1, len(intervals)):
         recovery = gaps.get(rep)
+        if recovery:
+            rests.append(recovery)
         if recovery and recovery.get('duration_s', 0) >= set_gap_s:
             sets.append(_build_set(len(sets) + 1, work, rests))
             work, rests = [], []
-        elif recovery:
-            rests.append(recovery)
         work.append(intervals[rep])
     if work:
         sets.append(_build_set(len(sets) + 1, work, rests))

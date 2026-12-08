@@ -557,11 +557,11 @@ const ActivitiesContent = () => {
                     { key: 'dateTime', label: 'Date/Time', color: colors.mutedForeground },
                     { key: 'name', label: 'Activity', color: colors.mutedForeground },
                     { key: 'elapsedTime', label: 'Elapsed Time', color: colors.chart3 },
+                    { key: 'normalisedPower', label: 'NP', color: colors.accent },
                     { key: 'distance', label: 'Distance (km)', color: colors.mutedForeground },
                     { key: 'avgSpeed', label: 'Avg Speed (km/h)', color: colors.mutedForeground },
                     { key: 'elevationGain', label: 'Elevation (m)', color: colors.mutedForeground },
-                    { key: 'avgPower', label: 'Avg Power (W)', color: colors.mutedForeground },
-                    { key: 'normalisedPower', label: 'Normalised Power (W)', color: colors.accent }
+                    { key: 'avgPower', label: 'Avg Power (W)', color: colors.mutedForeground }
                   ].map(({ key, label, color }) => (
                     <th
                       key={key}
@@ -623,6 +623,9 @@ const ActivitiesContent = () => {
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium" style={{ color: colors.chart3 }}>
                       {formatElapsedTime(activity.elapsedTime)}
                     </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold" style={{ color: colors.accent }}>
+                      {activity.normalisedPower != null ? activity.normalisedPower : '-'}
+                    </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm" style={{ color: colors.mutedForeground }}>
                       {activity.distance != null ? (activity.distance / 1000).toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}) : '-'}
                     </td>
@@ -634,9 +637,6 @@ const ActivitiesContent = () => {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm" style={{ color: colors.mutedForeground }}>
                       {activity.avgPower != null ? activity.avgPower : '-'}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold" style={{ color: colors.accent }}>
-                      {activity.normalisedPower != null ? activity.normalisedPower : '-'}
                     </td>
                   </tr>
                 ))}

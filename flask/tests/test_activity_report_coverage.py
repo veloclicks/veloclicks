@@ -2,6 +2,7 @@ from app.analytics import activity_report
 
 
 def test_three_second_samples_cover_elapsed_ride(monkeypatch):
+    monkeypatch.setattr(activity_report, "get_power_source", lambda *_: "measured")
     monkeypatch.setattr(activity_report, "get_activity_streams", lambda *args, **kwargs: {
         "time": {"data": [0, 3, 6, 9, 12]},
         "heartrate": {"data": [130, 131, 132, 133, 134]},
