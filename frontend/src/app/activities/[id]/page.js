@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import Navigation from '../../../components/Navigation';
-import { ArrowLeft, MapPin, Clock, Zap, TrendingUp, Heart, Thermometer, Eye, EyeOff, Activity, RefreshCw, User, Map, BarChart3 } from 'lucide-react';
+import { ArrowLeft, MapPin, Clock, Zap, TrendingUp, Heart, Thermometer, Eye, EyeOff, Activity, RefreshCw, User, Map as MapIcon, BarChart3 } from 'lucide-react';
 import { AreaChart, Area, LineChart, Line, Legend, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { useAuth } from '../../../contexts/AuthContext';
 import { getDemoActivityDetails } from '../../../data/demoActivityDetails';
@@ -293,6 +293,35 @@ const ActivityDetailPage = () => {
   }, [powerCurveData]);
 
 
+  const sensorSamples = useMemo(() => {
+    const time = routeStreams?.time?.data ?? [];
+    const hr = routeStreams?.heartrate?.data ?? [];
+    const watts = activity?.power_source === 'measured' ? routeStreams?.watts?.data ?? [] : [];
+    const samples = new Map();
+    time.forEach((elapsed, index) => {
+      if (!Number.isFinite(elapsed) || elapsed < 0) return;
+      samples.set(elapsed, {
+        elapsed,
+        hr: Number.isFinite(hr[index]) && hr[index] > 0 ? hr[index] : null,
+        watts: Number.isFinite(watts[index]) && watts[index] >= 0 ? watts[index] : null,
+      });
+    });
+    const aligned = [...samples.values()].sort((a, b) => a.elapsed - b.elapsed);
+    const intervals = aligned.slice(1).map((point, index) => point.elapsed - aligned[index].elapsed);
+    const sortedIntervals = [...intervals].sort((a, b) => a - b);
+    const middle = Math.floor(sortedIntervals.length / 2);
+    const step = sortedIntervals.length % 2 ? sortedIntervals[middle]
+      : (sortedIntervals[middle - 1] + sortedIntervals[middle]) / 2;
+    // Break both lines across recording gaps while retaining true elapsed time.
+    return aligned.flatMap((point, index) => intervals[index] > Math.ceil(step)
+      ? [point, { elapsed: point.elapsed + Math.ceil(step), hr: null, watts: null }]
+      : [point]);
+  }, [activity?.power_source, routeStreams]);
+  const heartRateSamples = sensorSamples.filter(point => point.hr !== null).length;
+  const powerSamples = sensorSamples.filter(point => point.watts !== null).length;
+  const hasHeartRate = heartRateSamples > 0;
+  const hasMeasuredPower = powerSamples > 0;
+
   // Dark theme colors matching your palette
   const colors = {
     background: 'hsl(210, 10%, 15%)',
@@ -342,35 +371,6 @@ const ActivityDetailPage = () => {
       </div>
     );
   }
-
-  const sensorSamples = useMemo(() => {
-    const time = routeStreams?.time?.data ?? [];
-    const hr = routeStreams?.heartrate?.data ?? [];
-    const watts = activity?.power_source === 'measured' ? routeStreams?.watts?.data ?? [] : [];
-    const samples = new Map();
-    time.forEach((elapsed, index) => {
-      if (!Number.isFinite(elapsed) || elapsed < 0) return;
-      samples.set(elapsed, {
-        elapsed,
-        hr: Number.isFinite(hr[index]) && hr[index] > 0 ? hr[index] : null,
-        watts: Number.isFinite(watts[index]) && watts[index] >= 0 ? watts[index] : null,
-      });
-    });
-    const aligned = [...samples.values()].sort((a, b) => a.elapsed - b.elapsed);
-    const intervals = aligned.slice(1).map((point, index) => point.elapsed - aligned[index].elapsed);
-    const sortedIntervals = [...intervals].sort((a, b) => a - b);
-    const middle = Math.floor(sortedIntervals.length / 2);
-    const step = sortedIntervals.length % 2 ? sortedIntervals[middle]
-      : (sortedIntervals[middle - 1] + sortedIntervals[middle]) / 2;
-    // Break both lines across recording gaps while retaining true elapsed time.
-    return aligned.flatMap((point, index) => intervals[index] > Math.ceil(step)
-      ? [point, { elapsed: point.elapsed + Math.ceil(step), hr: null, watts: null }]
-      : [point]);
-  }, [activity?.power_source, routeStreams]);
-  const heartRateSamples = sensorSamples.filter(point => point.hr !== null).length;
-  const powerSamples = sensorSamples.filter(point => point.watts !== null).length;
-  const hasHeartRate = heartRateSamples > 0;
-  const hasMeasuredPower = powerSamples > 0;
 
   const formatElapsed = (seconds) => {
     const whole = Math.floor(seconds);
@@ -667,7 +667,7 @@ const ActivityDetailPage = () => {
                             color: mapViewType === 'satellite' ? 'white' : colors.mutedForeground
                           }}
                         >
-                          <Map className="h-3 w-3 mr-1 inline" />
+                          <MapIcon className="h-3 w-3 mr-1 inline" />
                           Satellite
                         </button>
                       </div>
