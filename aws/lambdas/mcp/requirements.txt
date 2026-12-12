@@ -1,0 +1,6 @@
+mcp==1.29.0
+SQLAlchemy==2.0.44
+psycopg2-binary==2.9.9
+itsdangerous==2.2.0
+mangum==0.22.0
+greenlet==3.1.1

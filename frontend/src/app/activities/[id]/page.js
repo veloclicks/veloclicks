@@ -329,7 +329,8 @@ const ActivityDetailPage = () => {
     foreground: 'hsl(210, 25%, 96.5%)',
     primary: 'hsl(207, 44%, 49%)',
     accent: 'hsl(16, 100%, 66%)',
-    heartRate: 'hsl(347, 84%, 75%)',
+    heartRate: 'hsl(0, 85%, 68%)',
+    measuredPower: 'hsl(210, 90%, 68%)',
     chart3: 'hsl(173, 58%, 39%)',
     muted: 'hsl(210, 10%, 25%)',
     mutedForeground: 'hsl(210, 15%, 65%)',
@@ -620,14 +621,14 @@ const ActivityDetailPage = () => {
                       {hasHeartRate && <YAxis yAxisId="hr" width={45} domain={['auto', 'auto']} unit=" bpm"
                         tick={{ fill: colors.heartRate, fontSize: 11 }} />}
                       {hasMeasuredPower && <YAxis yAxisId="power" orientation={hasHeartRate ? 'right' : 'left'}
-                        width={48} unit=" W" tick={{ fill: colors.accent, fontSize: 11 }} />}
+                        width={48} unit=" W" tick={{ fill: colors.measuredPower, fontSize: 11 }} />}
                       <Tooltip labelFormatter={formatElapsed}
                         contentStyle={{ backgroundColor: colors.card, borderColor: colors.border, color: colors.foreground }} />
                       <Legend verticalAlign="top" />
                       {hasHeartRate && <Line yAxisId="hr" dataKey="hr" name="Heart rate" unit=" bpm"
                         stroke={colors.heartRate} strokeWidth={2} dot={heartRateSamples === 1} isAnimationActive={false} />}
                       {hasMeasuredPower && <Line yAxisId="power" dataKey="watts" name="Measured power" unit=" W"
-                        stroke={colors.accent} strokeWidth={2} dot={powerSamples === 1} isAnimationActive={false} />}
+                        stroke={colors.measuredPower} strokeWidth={2} dot={powerSamples === 1} isAnimationActive={false} />}
                     </LineChart>
                   </ResponsiveContainer>
                 </div>

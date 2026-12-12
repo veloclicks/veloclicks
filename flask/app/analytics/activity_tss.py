@@ -3,18 +3,12 @@ import numpy as np
 from typing import Optional
 
 from app.models import db
+from app.shared_activities.training_load import power_tss
 from app.models.strava import Activity
 from app.analytics.activity_samples import aligned_samples, elapsed_samples
 from app.strava.service import get_activity_streams, get_power_source
 
 logger = logging.getLogger(__name__)
-
-
-def power_tss(normalized_power: float | None, ftp: float | None, moving_s: float | None) -> float | None:
-    """Calculate TSS from verified measured normalized power and moving seconds."""
-    if normalized_power is None or not ftp or ftp <= 0 or not moving_s or moving_s <= 0:
-        return None
-    return round(float(moving_s) / 3600 * (float(normalized_power) / float(ftp)) ** 2 * 100, 1)
 
 
 def calculate_tss(user_id: int, activity_id: int, calculation_method: str = 'power') -> Optional[float]:

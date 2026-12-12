@@ -16,6 +16,27 @@ Parameters:
     Type: String
     NoEcho: true
 
+  OAuthDomainName:
+    Type: String
+    Default: oauth.veloclicks.com
+    AllowedPattern: '^[a-z0-9.-]+$'
+  McpDomainName:
+    Type: String
+    Default: mcp.veloclicks.com
+    AllowedPattern: '^[a-z0-9.-]+$'
+  OAuthCertificateArn:
+    Type: String
+    Default: ''
+  OAuthConfigParameter:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/veloclicks/[A-Za-z0-9_/-]+$'
+
+Conditions:
+  ConfigureOAuth: !And
+    - !Not [!Equals [!Ref OAuthCertificateArn, '']]
+    - !Not [!Equals [!Ref OAuthConfigParameter, '']]
+
 Globals:
   Api:
     AccessLogSetting:
@@ -28,6 +49,37 @@ Resources:
     Properties:
       LogGroupName: /aws/apigateway/veloclicks-auth-access
       RetentionInDays: 7
+
+  OAuthApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: oauth
+      EndpointConfiguration: REGIONAL
+      DisableExecuteApiEndpoint: true
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+          DataTraceEnabled: false
+
+  OAuthDomain:
+    Type: AWS::ApiGateway::DomainName
+    Condition: ConfigureOAuth
+    Properties:
+      DomainName: !Ref OAuthDomainName
+      RegionalCertificateArn: !Ref OAuthCertificateArn
+      EndpointConfiguration:
+        Types: [REGIONAL]
+      SecurityPolicy: TLS_1_2
+
+  OAuthMapping:
+    Type: AWS::ApiGateway::BasePathMapping
+    Condition: ConfigureOAuth
+    Properties:
+      DomainName: !Ref OAuthDomain
+      RestApiId: !Ref OAuthApi
+      Stage: !Ref OAuthApi.Stage
 
   CoachFunction:
     Type: AWS::Serverless::Function
@@ -57,7 +109,48 @@ Resources:
         Variables:
           DATABASE_URL: !Ref DatabaseUrl
           SECRET_KEY: !Ref SecretKey
+          OAUTH_ISSUER: !Sub 'https://${OAuthDomainName}'
+          MCP_RESOURCE: !Sub 'https://${McpDomainName}/mcp'
+          OAUTH_CONFIG_PARAMETER: !If [ConfigureOAuth, !Ref OAuthConfigParameter, '']
+      Policies:
+        - !If
+          - ConfigureOAuth
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${OAuthConfigParameter}'
+          - !Ref AWS::NoValue
       Events:
+        OAuthDiscovery:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OAuthApi
+            Path: /.well-known/oauth-authorization-server
+            Method: get
+        OAuthAuthorize:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OAuthApi
+            Path: /oauth/authorize
+            Method: any
+        OAuthDisconnect:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OAuthApi
+            Path: /oauth/disconnect
+            Method: any
+        OAuthToken:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OAuthApi
+            Path: /oauth/token
+            Method: post
+        OAuthRevoke:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OAuthApi
+            Path: /oauth/revoke
+            Method: post
         Login:
           Type: Api
           Properties:

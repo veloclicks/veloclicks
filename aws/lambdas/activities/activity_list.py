@@ -5,39 +5,11 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from time import perf_counter
 
-from sqlalchemy import (
-    BigInteger, Column, DateTime, Float, Integer, MetaData, String, Table,
-    create_engine, select, tuple_,
-)
+from sqlalchemy import create_engine, select, tuple_
 from sqlalchemy.engine import Engine, make_url
 from shared_activities.entitlement import history_predicate
 from shared_activities.pagination import ActivityCursor, InvalidPage, date_window, limit_value
-
-
-# The prototype mirrors the public projection of Flask's Activity.to_dict()
-# without importing its ORM metadata. The parity tests cover schema drift.
-_dates = ("start_date", "start_date_local")
-_measures = (
-    "distance", "elapsed_time", "moving_time", "average_speed", "max_speed",
-    "average_watts", "max_watts", "weighted_average_watts", "average_heartrate",
-    "max_heartrate", "suffer_score", "average_cadence", "total_elevation_gain",
-    "elev_low", "elev_high", "tss",
-)
-activities = Table(
-    "vc_strava_activity",
-    MetaData(),
-    Column("id", BigInteger),
-    Column("user_id", Integer),
-    Column("name", String),
-    Column("type", String),
-    Column("ftp", Integer),
-    Column("rpe", Integer),
-    *(Column(field, DateTime) for field in _dates),
-    *(Column(field, Float(12, asdecimal=True)) for field in _measures),
-)
-
-
-users = Table("vc_user", MetaData(), Column("id", Integer), Column("membership_type", String))
+from shared_activities.schema import ACTIVITY_DATES, ACTIVITY_MEASURES, activities, users
 
 
 def user_tier(engine: Engine, user_id: int) -> str | None:
@@ -62,10 +34,10 @@ def database_engine(database_url: str) -> Engine:
 def _serialize(row: Mapping) -> dict:
     """Use Flask's activity timestamp, numeric precision and null conventions."""
     data = dict(row)
-    for field in _dates:
+    for field in ACTIVITY_DATES:
         if data[field] is not None:
             data[field] = data[field].isoformat()
-    for field in _measures:
+    for field in ACTIVITY_MEASURES:
         if data[field] is not None:
             data[field] = round(float(data[field]), 1 if field == "tss" else 2)
     return data

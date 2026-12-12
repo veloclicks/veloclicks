@@ -1,6 +1,6 @@
 # Veloclicks — C4 Architecture
 
-Target architecture; MCP is proposed. Existing components are based on repository evidence, not a live AWS audit. See [application architecture](application_architecture.md) for deployment and technology details.
+Target architecture. The approved MCP and OAuth additions await deployment review. Existing components are based on repository evidence, not a live AWS audit. See [application architecture](application_architecture.md) for deployment and technology details.
 
 ## C1 — System Context
 
@@ -13,7 +13,7 @@ flowchart LR
  L["Anthropic [External system]"]
  U -->|Uses web application| V
  U -->|Requests training assistance| A
- A -->|Queries and requests sync via MCP — proposed| V
+ A -->|Reads training data via MCP| V
  V -->|OAuth and activity retrieval| S
  V -->|Requests coaching| L
 ```
@@ -28,10 +28,10 @@ flowchart TB
   subgraph V["Veloclicks [Software system]"]
     W["Web application [Container: Next.js]<br/>Training and activity UI"]
     F["Backend API and sync worker [Container: Flask / Python]<br/>Profile, analytics, Strava sync"]
-    H["Auth API [Container: Python]<br/>Authentication"]
+    H["Auth API [Container: Python / Authlib]<br/>Web authentication and OAuth issuer"]
     T["Activities API [Container: Python]<br/>Activity lists and snapshots"]
     C["AI Coach [Container: Python]<br/>Generate coaching"]
-    M["MCP server [Container: Python, proposed]<br/>Agent access to training data and sync"]
+    M["MCP server [Container: Python]<br/>Read-only resource server"]
     D[("Training database [Container: PostgreSQL]")]
     B[("Activity snapshots [Container: S3]")]
   end
@@ -40,7 +40,9 @@ flowchart TB
   W -->|REST HTTPS| F
   W -->|REST HTTPS| H
   W -->|REST HTTPS| T
-  A -->|MCP HTTPS| M
+  A -->|mcp.veloclicks.com| M
+  A -->|OAuth code and S256 PKCE| H
+  U -->|Sign-in and consent at oauth.veloclicks.com| H
   F -->|Invokes| C
   F -->|SQL| D
   H -->|SQL| D
@@ -105,12 +107,17 @@ flowchart TB
 ```mermaid
 flowchart TB
  subgraph H["Auth API [Container]"]
- R["HTTP handler [Component]"]
+ R["Web HTTP handler [Component]"]
+ O["OAuth browser and token routes [Component: Flask / Authlib]"]
  S["Shared authentication service [Component]"]
  P["Auth repository [Component: psycopg2]"]
+ G["Transactional OAuth store [Component: psycopg2]"]
  R --> S --> P
+ O --> S
+ O --> G
  end
  P --> D[("Training database [Container]")]
+ G --> D
 ```
 
 ### Activities API
@@ -144,28 +151,28 @@ flowchart TB
  S -->|Anthropic SDK| A["Anthropic [External system]"]
 ```
 
-### MCP server (proposed)
+### Read-only MCP server
 
 ```mermaid
 flowchart TB
  A["ChatGPT / AI agent [External system]"]
- subgraph M["MCP server [Container — proposed]"]
+ subgraph M["MCP server [Container]"]
  H["MCP transport and tool dispatcher [Component]"]
  V["Delegated identity and policy [Component]"]
  T["Tool contracts [Component]"]
  P["Athlete profile and activity queries [Component]"]
  N["Analytics retrieval and aggregates [Component]"]
- Q["Sync enqueue and status [Component]"]
+
  R["Shared persistence [Component: SQLAlchemy]"]
  H --> V --> T
- T --> P & N & Q
- P & N & Q --> R
+ T --> P & N
+ P & N --> R
  end
  A -->|MCP HTTPS| H
  R --> D[("Training database [Container]")]
 ```
 
-MCP shares domain code, not network calls to Flask. Existing Flask-SQLAlchemy and application-context dependencies require refactoring. Sync execution remains with the existing worker. Component labels describe responsibilities; exact module boundaries for MCP are not yet implemented.
+MCP uses shared stored-data queries and validates OAuth access against a restricted PostgreSQL projection. Authlib runs in the existing Auth Lambda behind a separate issuer hostname. Sync remains with the existing worker and is outside this MCP release.
 
 ## C4 — Code
 

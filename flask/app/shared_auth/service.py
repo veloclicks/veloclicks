@@ -46,11 +46,25 @@ class AuthService:
 
     def login(self, identifier: str, password: str, *, legacy: bool = False) -> str | None:
         """Return a signed access token if the supplied credentials match."""
-        user = (self.users.by_username(identifier) if legacy
-                else self.users.by_username_or_email(identifier))
+        user = self.verify_credentials(identifier, password, legacy=legacy)
+        return self._access_token(user, legacy=legacy) if user else None
+
+    def verify_credentials(self, identifier: str, password: str, *, legacy: bool = False,
+                           unambiguous: bool = False) -> Credentials | None:
+        """Verify the account without issuing a web token."""
+        if legacy:
+            user = self.users.by_username(identifier)
+        elif unambiguous:
+            username = self.users.by_username(identifier)
+            email = self.users.by_email(identifier)
+            if username and email and username.id != email.id:
+                return None
+            user = username or email
+        else:
+            user = self.users.by_username_or_email(identifier)
         if not user or not user.password_hash or not check_password_hash(user.password_hash, password):
             return None
-        return self._access_token(user, legacy=legacy)
+        return user
 
     def register(self, username: str, email: str, password: str,
                  firstname: str | None, lastname: str | None, *,

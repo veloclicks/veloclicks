@@ -1,0 +1,74 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Veloclicks read-only MCP resource server
+
+Parameters:
+  OAuthDomainName:
+    Type: String
+    Default: oauth.veloclicks.com
+    AllowedPattern: '^[a-z0-9.-]+$'
+  McpDomainName:
+    Type: String
+    Default: mcp.veloclicks.com
+    AllowedPattern: '^[a-z0-9.-]+$'
+  CertificateArn:
+    Type: String
+  ConfigParameter:
+    Type: String
+    AllowedPattern: '^/veloclicks/[A-Za-z0-9_/-]+$'
+
+Resources:
+  McpAccessLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
+  McpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DisableExecuteApiEndpoint: true
+      AccessLogSettings:
+        DestinationArn: !GetAtt McpAccessLogs.Arn
+        Format: '{"request_id":"$context.requestId","status":"$context.status","latency_ms":"$context.responseLatency","response_bytes":"$context.responseLength"}'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      Domain:
+        DomainName: !Ref McpDomainName
+        CertificateArn: !Ref CertificateArn
+        EndpointConfiguration: REGIONAL
+
+  McpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: mcp/
+      Handler: handler.handler
+      Runtime: python3.11
+      Timeout: 10
+      MemorySize: 512
+      ReservedConcurrentExecutions: 5
+      Environment:
+        Variables:
+          OAUTH_ISSUER: !Sub 'https://${OAuthDomainName}'
+          MCP_HOST: !Ref McpDomainName
+          MCP_CONFIG_PARAMETER: !Ref ConfigParameter
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ConfigParameter}'
+      Events:
+        Mcp:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref McpApi
+            Path: /mcp
+            Method: ANY
+            PayloadFormatVersion: '2.0'
+        Discovery:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref McpApi
+            Path: /.well-known/oauth-protected-resource/mcp
+            Method: GET
+            PayloadFormatVersion: '2.0'

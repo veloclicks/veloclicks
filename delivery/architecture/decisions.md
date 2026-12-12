@@ -21,9 +21,12 @@
 
 | Decision | Rationale |
 | --- | --- |
-| Extend the existing Veloclicks authentication service to provide standards-based OAuth authorisation for remote MCP, retaining existing accounts, credentials and PostgreSQL as the identity source. | Avoid duplicate identities, user re-registration and unnecessary paid identity-provider services. |
-| Prefer a mature open-source OAuth implementation (Authlib is the preferred candidate); do not implement OAuth security protocols from scratch. Extend the Auth Lambda where practical and reuse SSM Parameter Store for secrets. | Minimise additional infrastructure and licence costs while preserving existing web authentication. |
-| Validate the complete OAuth flow against current MCP and ChatGPT client requirements and obtain approval of the detailed design before remote integration. Introduce a paid provider only if a compelling technical or security need is demonstrated and approved. | Veloclicks retains responsibility for authorisation service security and operations. Authlib compatibility and incremental AWS costs remain to be validated. |
+| Use Authlib within the existing Auth Lambda at `oauth.veloclicks.com`. Retain existing accounts, passwords and web authentication. | A first-party issuer can reuse PostgreSQL and scoped Parameter Store secrets without a separate identity provider. |
+| Expose read-only MCP at `mcp.veloclicks.com` through a dedicated SAM deployment. Use one predefined confidential ChatGPT client initially and require the `activities:read` scope. | The MCP resource server can authorize against live account ownership and history access. Tool discovery exposes descriptions only. |
+| Require S256 PKCE, audience-bound opaque tokens and rotating refresh tokens with family revocation. | Authlib handles the grants. Transactional persistence enforces one-time exchanges and closes used token families on replay. |
+| Require staging compatibility, regression results and deployment review before public activation. | Client callbacks, gateway behavior and production routing need environment-specific verification. |
+
+The owner approved this design. See [Phase 0](mcp_phase_0.md) for compatibility and rollout gates.
 
 ## Deployment
 

@@ -47,7 +47,8 @@ def handler(event, context):
         timings["module_import_ms"] = _module_import_ms
     _first_invocation = False
     try:
-        response = _handle_request(event, timings)
+        from oauth_gateway import OAUTH_PATHS, handle
+        response = handle(event, context) if path in OAUTH_PATHS else _handle_request(event, timings)
         timings["status"] = response["statusCode"]
         return response
     finally:
