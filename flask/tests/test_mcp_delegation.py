@@ -145,3 +145,74 @@ def test_stream_response_byte_cap(delegation, monkeypatch):
     response = call(delegation, query={"start_s": 0, "end_s": 30, "types": "time"})
     assert response.status_code == 422
     assert response.json["error"] == "response_too_large_reduce_window"
+
+
+SYNC = "/strava/mcp-delegated/sync"
+STATUS = SYNC + "/status"
+
+
+def test_sync_reuses_manual_slot_and_imports_only_missing(delegation, monkeypatch):
+    from datetime import timedelta
+
+    from app.models import ActivityAnalytics, SyncHistory
+    from app.models.activity_work import ActivitySyncJob
+    from app.shared_activities.entitlement import activity_cutoff
+    from app.strava import synchronisation
+
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    monkeypatch.setattr(synchronisation, "_now", lambda: now)
+    user = db.session.get(User, 1)
+    user.strava_access_token = "fixture-access"
+    user.token_expiry_epoch = int((now + timedelta(hours=1)).timestamp())
+    existing = db.session.get(Activity, 21)
+    existing.name = "Stored ride"
+    existing.start_date = (now - timedelta(days=1)).replace(tzinfo=None)
+    db.session.add_all([
+        ActivityAnalytics(activity_id=21, user_id=1, execution_data='{"stored": true}'),
+        SyncHistory(user_id=1, from_date=activity_cutoff(user.membership_type.value, now), to_date=now),
+    ])
+    db.session.commit()
+
+    assert call(delegation, STATUS).json["status"] == "idle"
+    rejected = call(delegation, SYNC, method="POST", query={"user_id": 2})
+    assert rejected.status_code == 400
+    assert call(delegation, SYNC, method="POST", principal="").status_code == 403
+    assert call(delegation, SYNC, method="POST", digest="b" * 64).status_code == 401
+    assert db.session.get(ActivitySyncJob, 1) is None
+
+    fetch = Mock(side_effect=[
+        strava_client.StravaFailure("rate_limit", 90),
+        [{"id": activity_id, "start_date": existing.start_date.isoformat(), "name": "Provider name"}
+         for activity_id in [21, 22, 23, 23]],
+    ])
+    monkeypatch.setattr(strava_client, "fetch_activity_page", fetch)
+    queued = call(delegation, SYNC, method="POST")
+    assert queued.status_code == 202 and queued.json["queued"]
+    assert queued.json["outcome"] == "queued"
+    assert call(delegation, SYNC, method="POST").json["outcome"] == "already_active"
+    fetch.assert_not_called()
+    assert db.session.get(ActivitySyncJob, 2) is None
+
+    second_digest = "b" * 64
+    db.session.execute(text("INSERT INTO vc_mcp_active_access VALUES (:digest, :issuer, :resource,"
+                            " 'test-client', 'activities:read', 2)"),
+                       {"digest": second_digest, "issuer": ISSUER, "resource": RESOURCE})
+    db.session.commit()
+    assert call(delegation, STATUS, digest=second_digest).json["status"] == "idle"
+    disconnected = call(delegation, SYNC, method="POST", digest=second_digest)
+    assert disconnected.json["outcome"] == "reconnect" and not disconnected.json["queued"]
+    assert db.session.get(ActivitySyncJob, 2) is None
+
+    assert synchronisation.process_one("fixture", "fixture")
+    limited = call(delegation, SYNC, method="POST")
+    assert limited.json["outcome"] == "rate_limited" and not limited.json["queued"]
+    assert call(delegation, STATUS).json["error"] == "rate_limit"
+    assert not synchronisation.process_one("fixture", "fixture")
+    clock = now + timedelta(seconds=90)
+    monkeypatch.setattr(synchronisation, "_now", lambda: clock)
+    assert synchronisation.process_one("fixture", "fixture")
+    complete = call(delegation, STATUS).json
+    assert complete["status"] == "complete" and complete["revision"] == 1
+    assert [(item.id, item.user_id) for item in Activity.query.order_by(Activity.id)] == [(21, 1), (22, 2), (23, 1)]
+    assert db.session.get(Activity, 21).name == "Stored ride"
+    assert ActivityAnalytics.query.one().execution_data == '{"stored": true}'

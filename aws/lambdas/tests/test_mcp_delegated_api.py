@@ -56,3 +56,20 @@ def test_bounded_responses_and_gateway_errors(client, monkeypatch):
     monkeypatch.setattr(client.opener, "open", reject)
     with pytest.raises(ReadError, match="^rate_limited$"):
         client.streams(DIGEST, 21, 0, 30, ["time"], 5)
+
+
+def test_sync_methods_carry_only_the_grant(client, monkeypatch):
+    calls = []
+
+    def open_request(request, *, timeout):
+        calls.append((request.get_method(), request.full_url.removeprefix(BASE), request.data))
+        assert request.get_header("X-veloclicks-grant") == DIGEST
+        return io.BytesIO(b'{"revision":1}')
+
+    monkeypatch.setattr(client.opener, "open", open_request)
+    assert client.sync(DIGEST) == {"revision": 1}
+    assert client.sync_status(DIGEST) == {"revision": 1}
+    assert calls == [
+        ("POST", "/strava/mcp-delegated/sync", b""),
+        ("GET", "/strava/mcp-delegated/sync/status", None),
+    ]

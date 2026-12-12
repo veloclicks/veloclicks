@@ -18,7 +18,7 @@ from mcp.types import CallToolResult, TextContent
 from sqlalchemy import create_engine, text
 from starlette.responses import JSONResponse, Response
 
-from mcp_local.tools import register_stream_tool, register_tools, tool_result
+from mcp_local.tools import register_stream_tool, register_sync_tools, register_tools, tool_result
 from shared_activities.delegation import ACCESS_QUERY, READ_SCOPE
 from shared_activities.training_reads import ReadError, TrainingReads
 
@@ -105,9 +105,9 @@ def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=H
                     status = "rate_limited"
                     return _error(status)
                 try:
-                    if delegated is not None and tool == "streams":
+                    if delegated is not None and tool in ("streams", "sync", "sync_status"):
                         stage = "delegated_api"
-                        return tool_result(delegated.streams(digest, *args, **kwargs))
+                        return tool_result(getattr(delegated, tool)(digest, *args, **kwargs))
                     stage = "training_read"
                     reads = TrainingReads(connection, account.account_id, cursor_key)
                     return tool_result(getattr(reads, tool)(*args, **kwargs))
@@ -135,6 +135,7 @@ def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=H
     register_tools(server, read)
     if delegated is not None:
         register_stream_tool(server, read)
+        register_sync_tools(server, read)
     sdk = server.streamable_http_app()
 
     async def app(scope, receive, send):

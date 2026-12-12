@@ -65,6 +65,30 @@ Resources:
               responses:
                 '200':
                   description: Bounded activity streams
+          /strava/mcp-delegated/sync:
+            post:
+              security:
+                - awsSigv4: []
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FlaskFunctionArn}/invocations'
+              responses:
+                '202':
+                  description: Manual sync queued
+                '200':
+                  description: No new job queued
+          /strava/mcp-delegated/sync/status:
+            get:
+              security:
+                - awsSigv4: []
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FlaskFunctionArn}/invocations'
+              responses:
+                '200':
+                  description: Current sync status
 
   DelegatedStreamsInvocation:
     Type: AWS::Lambda::Permission
@@ -75,6 +99,23 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/GET/strava/mcp-delegated/activity/*/streams'
 
+  DelegatedSyncStatusInvocation:
+    Type: AWS::Lambda::Permission
+    Condition: EnableDelegation
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FlaskFunctionArn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/GET/strava/mcp-delegated/sync/status'
+
+  DelegatedSyncInvocation:
+    Type: AWS::Lambda::Permission
+    Condition: EnableDelegation
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FlaskFunctionArn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/POST/strava/mcp-delegated/sync'
 
   McpAccessLogs:
     Type: AWS::Logs::LogGroup
@@ -124,7 +165,10 @@ Resources:
           - Statement:
               - Effect: Allow
                 Action: execute-api:Invoke
-                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/GET/strava/mcp-delegated/activity/*/streams'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/GET/strava/mcp-delegated/activity/*/streams'
+                  - !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/POST/strava/mcp-delegated/sync'
+                  - !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/GET/strava/mcp-delegated/sync/status'
           - !Ref AWS::NoValue
       Events:
         Mcp:

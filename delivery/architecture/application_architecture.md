@@ -4,7 +4,7 @@
 
 ![Target production application architecture](application_architecture.svg)
 
-Diagram conventions: [application architecture skill](../../.agents/skills/application-architecture/SKILL.md). Dashed OAuth and read-only MCP additions reflect the approved design awaiting deployment review. The existing narrative below is retained for historical and implementation context.
+Diagram conventions: [application architecture skill](../../.agents/skills/application-architecture/SKILL.md). Dashed OAuth and read-only MCP additions reflect the approved design awaiting deployment review. The existing narrative below is retained for historical and implementation context. The [MCP delegation diagram](mcp_architecture.md) shows the later approved stream and sync routes.
 
 
 Snapshot as of 2026-08-28. Reflects what's actually deployed, not aspirational config —

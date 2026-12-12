@@ -81,3 +81,9 @@ class DelegatedAPI:
         query = urlencode({"start_s": start_s, "end_s": end_s, "types": ",".join(streams),
                            "aggregation_s": aggregation_s})
         return self._request(digest, "GET", f"/activity/{activity_id}/streams?{query}")
+
+    def sync(self, digest):
+        return self._request(digest, "POST", "/sync")
+
+    def sync_status(self, digest):
+        return self._request(digest, "GET", "/sync/status")

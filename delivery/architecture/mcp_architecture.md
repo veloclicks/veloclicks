@@ -1,62 +1,17 @@
 # MCP and multi-channel architecture
 
-Target architecture, 2026-12-12. Extends [Application Architecture](application_architecture.md). The approved read-only MCP design awaits deployment review. Existing channel topology is based on that document, not a live infrastructure audit.
+Target production architecture, 2026-12-12. See the [application-wide architecture](application_architecture.md) for the browser, standalone Activities API and Coach. The delegated routes are implemented locally and await hosted verification.
 
-```mermaid
-flowchart TB
-    Browser[Web browser] --> Web[Next.js / Vercel]
-    Agent[ChatGPT] --> MCPGateway[mcp.veloclicks.com / HTTP API]
-    Agent --> OAuthGateway[oauth.veloclicks.com / OAuth REST API]
-    Strava[Strava API] -->|OAuth callback| Flask
-    Web -->|REST| FlaskGateway[Flask API Gateway]
-    Web -->|REST| NativeGateway[Standalone REST API gateways]
-    subgraph AWS[AWS eu-west-2]
-        subgraph Zappa[Zappa-managed Lambda deployment]
-            Flask[Flask API Lambda]
-            Worker[Scheduled sync worker invocation]
-        end
-        subgraph SAM[SAM-managed standalone Lambdas]
-            Auth[Auth Lambda: web auth and Authlib OAuth]
-            Activities[Activities Lambda]
-            Coach[Coach Lambda]
-            MCP[MCP Lambda: read-only]
-        end
-        Schedule[EventBridge] --> Worker
-        FlaskGateway --> Flask
-        NativeGateway --> Auth
-        OAuthGateway --> Auth
-        NativeGateway --> Activities
-        MCPGateway --> MCP
-        Flask -->|Existing coaching invocation| Coach
-        Flask --> Domain
-        Worker --> Domain
-        Auth -->|Account verification and OAuth grants| DB
-        MCP -->|Scoped reads and token verification| DB
-        Activities -->|Activity lists| DB
-        Coach -->|Coaching| Anthropic[Anthropic API]
-        Domain[Shared Python activity and sync services]
-        Secrets[SSM Parameter Store]
-        Auth -->|Scoped config| Secrets
-        MCP -->|Scoped config| Secrets
-    end
-    ORM --> DB[(PostgreSQL: users, OAuth grants, activities, analytics and sync queue)]
-    Domain -->|Strava authorization and activity retrieval| Strava
-    Activities --> Snapshots[Private activity snapshots]
-    Domain --> Snapshots
-    classDef proposed stroke-dasharray: 5 5;
-    class MCP,MCPGateway,OAuthGateway proposed;
-```
+![Veloclicks MCP delegation target production architecture](mcp_delegation.svg)
 
 ## Deployment boundaries
 
-- Zappa deploys the Flask API onto AWS Lambda; it is not a separate compute platform. The scheduled worker currently uses a Zappa invocation.
-- SAM deploys the standalone Auth, Activities and Coach Lambdas. The MCP Lambda is a separate standalone deployment, exposed through API Gateway using stateless Streamable HTTP, subject to transport validation.
-- Shared domain services are Python code packaged into each relevant deployment, not a separately hosted service. Arrows to shared code represent in-process calls, not network requests. The diagram expresses the target domain boundary; existing adapters may require refactoring to reach it.
-- MCP reads stored activity and analytics data directly through shared services and persistence. It must not invoke Flask/Zappa to answer queries, nor invoke the existing AI Coach to interpret results.
-- A later sync release can reuse the existing durable enqueue service and worker. The read-only release exposes no sync endpoints.
-- Local Docker uses the same domain code without requiring AWS Lambda emulation. SSM supplies deployment configuration/secrets; secrets are never returned by MCP. Snapshot storage is shown logically rather than prescribing a new storage deployment.
+- The standalone MCP Lambda accepts Streamable HTTP from ChatGPT. The existing Auth Lambda issues OAuth tokens through Authlib and retains the web authentication endpoints.
+- The MCP Lambda uses the existing limited PostgreSQL projections for stored training reads. It uses the IAM-authenticated Veloclicks API for historical streams, sync and sync status. Flask revalidates the live grant and resolves the account before accessing its data.
+- Flask owns Strava credentials, activity entitlement and the queue. The existing scheduled worker imports missing activities and publishes snapshots. Existing activities and analytics stay intact.
+- The existing `activities:read` grant is sufficient for all these tools. A user must explicitly ask for synchronisation. The existing per-account serialization, rate limits and queue semantics apply.
 
-## Approved read-only tools
+## MCP tools
 
 | Tool | Capability |
 |---|---|
@@ -64,15 +19,8 @@ flowchart TB
 | `search_activities` | Bounded, paginated historical search |
 | `get_activity` | Retrieve detailed analytics on demand |
 | `get_training_summary` | Deterministic period aggregates |
+| `get_activity_streams` | Compare bounded elapsed-time windows of historical workouts |
+| `sync_activities` | Queue the existing missing-only manual sync |
+| `get_sync_status` | Read account sync state and revision |
 
-All four tools enforce authenticated identity, ownership and existing entitlements. The MCP resource server uses the `activities:read` scope, one concurrent read per account and a shared PostgreSQL request quota.
-
-## Open validation items
-
-- Confirm deployed routing and worker topology against current infrastructure; the existing architecture document contains historical snapshots.
-- Validate MCP transport and OAuth compatibility with target clients and API Gateway/Lambda.
-- Validate the sync queue and snapshot publication interfaces before introducing write tools.
-
-## Validation and local implementation
-
-[Phase 0 validation and approval proposal](mcp_phase_0.md) records the proposed identity and transport choices and the approved design and remaining deployment review. The [local MCP adapter](../../docs/engineering/mcp-local.md) provides four fixture-backed stored-data tools. The remote read-only implementation awaits staging verification and deployment review. Sync tools remain a later phase.
+The [local MCP adapter](../../docs/engineering/mcp-local.md) provides the four fixture-backed stored-data tools. The [OAuth and MCP review guide](../../docs/engineering/mcp-oauth-review.md) covers the delegated routes and hosted verification. [Phase 0](mcp_phase_0.md) records the original read-only transport design.

@@ -112,6 +112,35 @@ def sync_status():
     return jsonify(synchronisation.status(g.user_id))
 
 
+@strava_bp.post("/mcp-delegated/sync")
+@require_delegated_auth
+def delegated_start_sync():
+    """Queue the existing missing-only manual sync for the grant owner."""
+    if request.args or request.get_data():
+        return jsonify(error="invalid_sync_request"), 400
+    state = synchronisation.enqueue(g.user_id, "manual", report_outcome=True)
+    outcome = "not_queued"
+    if state["queued"]:
+        outcome = "queued"
+    elif state["reconnect"]:
+        outcome = "reconnect"
+    elif state["error"] == "rate_limit":
+        outcome = "rate_limited"
+    elif state["syncing"]:
+        outcome = "already_active"
+    return jsonify({**state, "outcome": outcome}), 202 if state["queued"] else 200
+
+
+@strava_bp.get("/mcp-delegated/sync/status")
+@require_delegated_auth
+def delegated_sync_status():
+    """Read the grant owner's queue status and revision."""
+    if request.args:
+        return jsonify(error="invalid_sync_request"), 400
+    return jsonify(synchronisation.status(g.user_id))
+
+
+
 @strava_bp.get("/activities/snapshot")
 @require_auth
 def activity_snapshot():

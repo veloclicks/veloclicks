@@ -22,7 +22,9 @@
 | Decision | Rationale |
 | --- | --- |
 | Use Authlib within the existing Auth Lambda at `oauth.veloclicks.com`. Retain existing accounts, passwords and web authentication. | A first-party issuer can reuse PostgreSQL and scoped Parameter Store secrets without a separate identity provider. |
-| Expose read-only MCP at `mcp.veloclicks.com` through a dedicated SAM deployment. Use one predefined confidential ChatGPT client initially and require the `activities:read` scope. | The MCP resource server can authorize against live account ownership and history access. Tool discovery exposes descriptions only. |
+| Expose MCP at `mcp.veloclicks.com` through a dedicated SAM deployment. Use one predefined confidential ChatGPT client initially and require the `activities:read` scope. | The MCP resource server can authorize against live account ownership and history access. Tool discovery exposes descriptions only. |
+| Delegate historical streams and sync through IAM-authenticated calls from MCP to the Veloclicks API. Use the existing OAuth grant, account ownership and entitlements. | The Veloclicks API owns provider credentials and reuses existing Strava services, rate limits and the durable queue. |
+| An explicit user request authorizes a missing-only manual sync using the existing `activities:read` grant. | Existing accounts can request imports without a second scope or consent flow. The worker retains existing activities and analytics. |
 | Require S256 PKCE, audience-bound opaque tokens and rotating refresh tokens with family revocation. | Authlib handles the grants. Transactional persistence enforces one-time exchanges and closes used token families on replay. |
 | Require staging compatibility, regression results and deployment review before public activation. | Client callbacks, gateway behavior and production routing need environment-specific verification. |
 

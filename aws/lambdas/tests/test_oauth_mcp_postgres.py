@@ -231,6 +231,20 @@ def test_remote_gateway_only_releases_data_after_authorization(application, stor
     assert after["structuredContent"] == delegate.streams.return_value
     delegate.streams.assert_called_once_with(digest(access), 21, 0, 30, ["watts"], 30)
 
+    tools = {tool["name"]: tool for tool in listed}
+    assert tools["sync_activities"]["annotations"]["readOnlyHint"] is False
+    assert tools["get_sync_status"]["annotations"]["readOnlyHint"] is True
+    sync = {"name": "sync_activities", "arguments": {}}
+    status = {"name": "get_sync_status", "arguments": {}}
+    assert json.loads(invoke("tools/call", sync)["body"])["result"]["isError"]
+    delegate.sync.assert_not_called()
+    delegate.sync.return_value = {"queued": True, "outcome": "queued", "revision": 0}
+    delegate.sync_status.return_value = {"status": "complete", "revision": 1}
+    assert json.loads(invoke("tools/call", sync, access)["body"])["result"]["structuredContent"]["queued"]
+    assert json.loads(invoke("tools/call", status, access)["body"])["result"]["structuredContent"]["revision"] == 1
+    delegate.sync.assert_called_once_with(digest(access))
+    delegate.sync_status.assert_called_once_with(digest(access))
+
 
 def test_owner_can_disconnect_without_web_token(application):
     tokens = token_request(application, code=authorize(application)).json

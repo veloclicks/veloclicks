@@ -90,3 +90,21 @@ def register_stream_tool(server, read):
         """
         return await read("streams", int(activity_id), start_s, end_s,
                           streams or ["watts", "heartrate", "cadence"], aggregation_s)
+
+
+def register_sync_tools(server, read):
+    """Expose manual sync and status through the authenticated remote transport."""
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                            idempotentHint=False, openWorldHint=True))
+    async def sync_activities() -> CallToolResult:
+        """Queue a Strava sync only when the user explicitly asks to synchronise or import activities.
+
+        Imports missing activities for the linked rider. Existing activities and analytics are preserved.
+        Returns immediately with the actual enqueue outcome and account sync status.
+        """
+        return await read("sync")
+
+    @server.tool(annotations=READ_ONLY)
+    async def get_sync_status() -> CallToolResult:
+        """Check the linked rider's existing sync status, revision and whether Strava needs reconnecting."""
+        return await read("sync_status")
