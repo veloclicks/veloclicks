@@ -200,3 +200,24 @@ docker compose exec app flask shell
 - Failed calculations are logged but don't stop processing of other activities
 - Power metrics require power data from Strava streams
 - TSS calculation requires heart rate data and user's max/resting heart rate settings
+
+
+## Deterministic activity analysis (available now)
+
+```bash
+docker compose exec app flask admin analyse-activity --user-id 1 --mode full 21237566019 21071238991
+```
+Replace the example account and activity IDs with your own. This persists classification and execution analytics, without calling the AI Coach. The separate calculate-metrics command handles power curves, zones and TSS.
+
+## Historical repair workflow (planned; not implemented yet)
+
+After the linked implementation tasks are completed, verify the target database/account and worker configuration. Example: recover missing September–December 2026 activities, then calculate recent indoor analytics.
+
+```bash
+docker compose exec app flask admin sync-activities --user-id 1 --from 2026-09-12 --to 2026-12-13 --dry-run
+docker compose exec app flask admin sync-activities --user-id 1 --from 2026-09-12 --to 2026-12-13
+# Wait for the existing worker to finish the requested window.
+docker compose exec app flask admin analyse-activity --user-id 1 --from 2026-09-12 --to 2026-12-13 --activity-type VirtualRide --limit 20 --dry-run
+docker compose exec app flask admin analyse-activity --user-id 1 --from 2026-09-12 --to 2026-12-13 --activity-type VirtualRide --limit 20
+```
+Dates are UTC, end exclusive (future end clipped for sync). Repeat with --skip-existing for missing analytics or narrower date windows to refresh all older results. No AI Coach calls. Confirm CLI syntax and status commands against implementation before running. See [sync spec](../../../codex/20261212_cli_historical_sync.md) and [analytics spec](../../../codex/20261212_cli_batch_analytics.md).
