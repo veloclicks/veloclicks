@@ -21,6 +21,8 @@ from sqlalchemy.dialects.postgresql import insert
 from app.models.db import db
 from app.models.strava import Activity
 from app.models.analytics import ActivityAnalytics
+from app.models.ai_coach import ActivityInsight
+from app.strava.strava_client import StravaFailure
 from app.models.user import User
 from app.analytics import activity_report as activity_report_module
 from app.analytics import activity_classifier
@@ -57,7 +59,14 @@ def _get_or_create_analytics(activity_id, user_id):
     return analytics
 
 
-def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') -> dict:
+def _invalidate_coaching(analytics):
+    """Invalidate generated coaching for the owner within a successful refresh transaction."""
+    analytics.coaching_payload = None
+    ActivityInsight.query.filter_by(activity_id=analytics.activity_id, user_id=analytics.user_id,
+                                    insight_type="ACTIVITY_INSIGHT").delete()
+
+
+def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure', *, recalculate=False) -> dict:
     """
     Classify an activity into a type and then extract key metrics that can be used by LLM to interpret to a user in natural language.
 
@@ -76,6 +85,9 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
           metrics         dict  (mode='full' only)
           console_summary dict  (compact subset for console display)
     """
+    if recalculate and mode == 'llm':
+        raise ValueError("Recalculation requires deterministic analytics.")
+    strict = {"strict": True} if recalculate else {}
     user = db.session.get(User, user_id)
     if not user:
         return {'success': False, 'error': f'User {user_id} not found'}
@@ -89,12 +101,14 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
     activity_date = activity.start_date_local.strftime('%Y-%m-%d') if activity.start_date_local else None
 
     try:
-        power_source = get_power_source(user_id, activity_id, activity.average_watts)
+        power_source = get_power_source(user_id, activity_id, activity.average_watts, **strict)
         streams = None
         if mode != 'structure':
-            streams = get_activity_streams(user_id, activity_id, activity_report_module.REPORT_STREAMS) or {}
+            streams = get_activity_streams(user_id, activity_id, activity_report_module.REPORT_STREAMS, **strict) or {}
+            if recalculate and not streams.get("time", {}).get("data"):
+                raise StravaFailure("streams_unavailable")
         classified = activity_classifier.classify_activity(
-            user_id, activity_id, power_source=power_source, streams=streams,
+            user_id, activity_id, power_source=power_source, streams=streams, **strict,
         )
         classification  = classified['classification']
         evidence        = classified['evidence']
@@ -113,11 +127,20 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
             'evidence_detail': evidence_detail or None,
         }
 
-        analytics = _get_or_create_analytics(activity_id, user_id)
-        analytics.classification_data = json.dumps(identification)
-        db.session.commit()
+        if not recalculate or mode == 'structure':
+            analytics = _get_or_create_analytics(activity_id, user_id)
+            analytics.classification_data = json.dumps(identification)
+            if recalculate:
+                _invalidate_coaching(analytics)
+            db.session.commit()
+
+    except StravaFailure as error:
+        db.session.rollback()
+        return {'success': False, 'error': f'Strava detail unavailable ({error.reason})',
+                'provider_error': error.reason, 'retry_after_s': error.retry_after}
 
     except Exception as e:
+        db.session.rollback()
         logger.error(f'analyse_activity() classification failed for {activity_id}: {e}')
         return {'success': False, 'error': f'Classification failed: {e}'}
 
@@ -137,6 +160,8 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
         elapsed = int(activity.elapsed_time or 0)
         aligned = aligned_samples(streams, activity_report_module.REPORT_COLUMNS, measured=power_source == 'measured')
         per_second = elapsed_samples(aligned, elapsed)
+        if recalculate and aligned.empty:
+            raise StravaFailure("streams_unavailable")
         coverage = _ride_coverage(user_id, per_second, elapsed)
         if is_interval:
             metrics_payload = evidence_detail or {}
@@ -174,12 +199,22 @@ def analyse_activity(user_id: int, activity_id: int, mode: str = 'structure') ->
             'data':          metrics_payload,
         }
 
+        if recalculate:
+            # Stage both evidence documents and the dependent cache invalidation together.
+            analytics = _get_or_create_analytics(activity_id, user_id)
+            analytics.classification_data = json.dumps(identification)
+            _invalidate_coaching(analytics)
         analytics.execution_data = json.dumps(metrics)
         db.session.commit()
 
         result['metrics'] = metrics
 
+    except StravaFailure as error:
+        db.session.rollback()
+        return {'success': False, 'error': f'Strava detail unavailable ({error.reason})',
+                'provider_error': error.reason, 'retry_after_s': error.retry_after}
     except Exception as e:
+        db.session.rollback()
         logger.error(f'analyse_activity() metric extraction failed for {activity_id}: {e}')
         return {'success': False, 'error': f'Metric extraction failed: {e}'}
 

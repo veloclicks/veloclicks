@@ -64,24 +64,36 @@ def get_stored_activity_page(user_id: int, start_date: datetime, end_date: datet
     return rows[:limit], len(rows) > limit
 
 
-def get_activity_streams(user_id, activity_id, stream_types=None):
-    """Get activity streams from Strava, handling token refresh."""
+def _detail_token(user_id, strict):
+    """Surface reconnect for strict reads without changing the default service contract."""
+    token = strava_utils.get_access_token(user_id, strict=True) if strict else strava_utils.get_access_token(user_id)
+    if strict and not token:
+        raise strava_client.StravaFailure("reconnect")
+    return token
+
+
+def get_activity_streams(user_id, activity_id, stream_types=None, *, strict=False):
+    """Get Strava streams using the owning account's provider connection."""
     if stream_types is None:
         stream_types = ['latlng']
-    access_token = strava_utils.get_access_token(user_id)
+    access_token = _detail_token(user_id, strict)
     if not access_token:
         return None
+    if strict:
+        return strava_client.fetch_streams(access_token, activity_id, stream_types, strict=True)
     return strava_client.fetch_streams(access_token, activity_id, stream_types)
 
 
-def get_power_source(user_id: int, activity_id: int, average_watts: float | None = None) -> str:
-    """Resolve historical and new rides against Strava's explicit device metadata."""
-    access_token = strava_utils.get_access_token(user_id)
+def get_power_source(user_id: int, activity_id: int, average_watts: float | None = None, *, strict=False) -> str:
+    """Resolve device-watt provenance, with an opt-in provider failure boundary."""
+    access_token = _detail_token(user_id, strict)
     if not access_token:
         return 'unavailable'
     try:
         detail = strava_client.fetch_power_metadata(access_token, activity_id)
     except strava_client.StravaFailure as error:
+        if strict:
+            raise
         logging.warning("Power metadata unavailable for activity %s (%s)", activity_id, error.reason)
         return 'unavailable'
     if detail.get('device_watts') is True:
@@ -93,11 +105,13 @@ def get_power_source(user_id: int, activity_id: int, average_watts: float | None
     return 'unavailable'
 
 
-def get_activity_laps(user_id, activity_id):
-    """Get lap data from Strava, handling token refresh."""
-    access_token = strava_utils.get_access_token(user_id)
+def get_activity_laps(user_id, activity_id, *, strict=False):
+    """Get activity laps using the owning account's provider connection."""
+    access_token = _detail_token(user_id, strict)
     if not access_token:
         return None
+    if strict:
+        return strava_client.fetch_laps(access_token, activity_id, strict=True)
     return strava_client.fetch_laps(access_token, activity_id)
 
 

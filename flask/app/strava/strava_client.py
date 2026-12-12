@@ -98,44 +98,44 @@ def fetch_activity_page(access_token: str, start: int, end: int, page: int) -> l
     return data
 
 
-def fetch_streams(access_token, activity_id, stream_types):
-    """Fetch activity streams. Returns filtered dict keyed by stream type or None."""
-    url = f'https://www.strava.com/api/v3/activities/{activity_id}/streams'
-    headers = {'Authorization': f'Bearer {access_token}'}
-    params = {'keys': ','.join(stream_types), 'key_by_type': 'true'}
-
+def _activity_data(access_token, activity_id, path, *, strict, expected_type, params=None):
+    """Return typed activity data and keep legacy callers' missing-data fallback."""
+    url = f"https://www.strava.com/api/v3/activities/{activity_id}/{path}"
     try:
-        response = requests.get(url, headers=headers, params=params)
-        if response.status_code == 200:
-            all_streams = response.json()
-            filtered = {st: all_streams[st] for st in stream_types if st in all_streams}
-            for st in stream_types:
-                if st not in all_streams:
-                    logging.warning(f"fetch_streams() stream type '{st}' not available for activity {activity_id}")
-            return filtered
-        elif response.status_code == 404:
-            logging.warning(f"fetch_streams() activity {activity_id} not found or no stream data")
+        response = _request("GET", url, headers={"Authorization": f"Bearer {access_token}"}, params=params)
+        if response.status_code in (401, 403):
+            raise StravaFailure("reconnect")
+        if response.status_code == 404:
             return None
-        else:
-            logging.error(f"fetch_streams() API error {response.status_code}: {response.text}")
-            return None
-    except Exception as e:
-        logging.error(f"fetch_streams() exception: {e}")
+        if not response.ok:
+            raise StravaFailure("upstream")
+        data = _json(response)
+        if not isinstance(data, expected_type):
+            raise StravaFailure("upstream")
+        return data
+    except StravaFailure as error:
+        if strict:
+            raise
+        logging.warning("Strava activity endpoint %s unavailable (%s)", path, error.reason)
         return None
 
 
-def fetch_laps(access_token, activity_id):
-    """Fetch lap data for an activity. Returns list of lap dicts or None."""
-    url = f'https://www.strava.com/api/v3/activities/{activity_id}/laps'
-    try:
-        response = requests.get(url, headers={'Authorization': f'Bearer {access_token}'})
-        if response.status_code == 200:
-            return response.json()
-        logging.error(f"fetch_laps() API error {response.status_code} for activity {activity_id}")
+def fetch_streams(access_token, activity_id, stream_types, *, strict=False):
+    """Return requested streams, optionally surfacing provider failures."""
+    data = _activity_data(access_token, activity_id, "streams", strict=strict, expected_type=dict,
+                          params={"keys": ",".join(stream_types), "key_by_type": "true"})
+    if data is None:
         return None
-    except Exception as e:
-        logging.error(f"fetch_laps() exception: {e}")
-        return None
+    streams = {key: data[key] for key in stream_types if key in data}
+    if strict and any(not isinstance(stream, dict) or not isinstance(stream.get("data"), list)
+                      for stream in streams.values()):
+        raise StravaFailure("upstream")
+    return streams
+
+
+def fetch_laps(access_token, activity_id, *, strict=False):
+    """Return activity laps, optionally surfacing provider failures."""
+    return _activity_data(access_token, activity_id, "laps", strict=strict, expected_type=list)
 
 
 def fetch_power_metadata(access_token: str, activity_id: int) -> dict:
@@ -144,6 +144,8 @@ def fetch_power_metadata(access_token: str, activity_id: int) -> dict:
         'GET', f'https://www.strava.com/api/v3/activities/{activity_id}',
         headers={'Authorization': f'Bearer {access_token}'},
     )
+    if response.status_code in (401, 403):
+        raise StravaFailure('reconnect')
     if not response.ok:
         raise StravaFailure('upstream')
     data = _json(response)

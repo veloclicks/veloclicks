@@ -20,9 +20,9 @@ Examples:
     # Calculate only power metrics for a month
     docker compose exec app flask admin calculate-power --user-id 1 --year 2024 --month 11
 
-    # Analyse an activity (structure: classify + assess; full: structure + AI coaching)
-    docker compose exec flask flask admin analyse-activity --user-id 1 --activity-id 12345678
-    docker compose exec flask flask admin analyse-activity --user-id 1 --activity-id 12345678 --mode full
+    # Analyse an activity (structure: classify; full: deterministic execution metrics)
+    docker compose exec flask flask admin analyse-activity --user-id 1 12345678
+    docker compose exec flask flask admin analyse-activity --user-id 1 --mode full 12345678
 """
 
 import click
@@ -31,10 +31,11 @@ import json
 import os
 from flask.cli import with_appcontext
 from datetime import datetime, timezone
-from sqlalchemy import extract
+from sqlalchemy import extract, select
 
 from app.models import db
 from app.models.strava import Activity
+from app.models.user import User
 from app.models.analytics import ActivityAnalytics
 from app.models.training_zone import ZoneType
 from app.analytics import activity_tss, activity_power, activity_report as activity_report_module
@@ -44,7 +45,7 @@ from app.profile import tools as profile_tools
 from app.profile.training_zones import populate_zones
 from app.ai_coach.gateway import get_coaching
 from app.ai_coach.service import CoachingError, generate_activity_insight
-from app.shared_activities.entitlement import previous_year
+from app.shared_activities.entitlement import history_predicate, previous_year
 from app.strava import synchronisation
 from app.strava.service import get_activity_streams
 
@@ -632,38 +633,109 @@ def detect_warmup_cmd(user_id, activity_id):
 #                              ANALYSE ACTIVITY
 #
 # --------------------------------------------------------------------------------------
+def _has_deterministic_analytics(classification, execution):
+    """Check stored provenance and elapsed coverage markers for --skip-existing."""
+    try:
+        source = json.loads(classification or "{}").get("power_source")
+        coverage = json.loads(execution or "{}").get("data", {}).get("coverage", {})
+        return source in ("measured", "estimated", "unavailable") and all(
+            isinstance(coverage.get(signal, {}).get("covered_s"), (int, float))
+            for signal in ("hr", "power")
+        )
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def _analysis_range(user_id, start, end, activity_type, limit, skip_existing):
+    """Select a bounded batch before opening any per-ride write transactions."""
+    query = select(Activity.id).where(
+        Activity.user_id == user_id, Activity.start_date >= start, Activity.start_date < end,
+        history_predicate(Activity.start_date, User.id, User.membership_type, user_id),
+    ).order_by(Activity.start_date.desc(), Activity.id.desc())
+    if activity_type:
+        query = query.where(Activity.type == activity_type)
+    if not skip_existing:
+        return db.session.execute(query.limit(limit)).scalars().all()
+    query = query.outerjoin(ActivityAnalytics, (ActivityAnalytics.activity_id == Activity.id)
+                            & (ActivityAnalytics.user_id == user_id)).add_columns(
+                                ActivityAnalytics.classification_data, ActivityAnalytics.execution_data,
+                            )
+    ids = []
+    # Read until the batch fills so repeated skip-existing runs can move past saved rides.
+    with db.session.execute(query.execution_options(yield_per=100)) as rows:
+        for activity_id, classification, execution in rows:
+            if not _has_deterministic_analytics(classification, execution):
+                ids.append(activity_id)
+                if len(ids) == limit:
+                    break
+    return ids
+
+
 @admin.command('analyse-activity')
 @click.option('--user-id', required=True, type=int, help='User ID')
-@click.argument('activity_id', nargs=-1, type=int, required=True)
-@click.option('--mode', type=click.Choice(['structure', 'full', 'llm']), default='structure',
-              help='structure: classify only (default); full: classify + extract metrics; llm: full + token-efficient LLM payload')
+@click.argument('activity_id', nargs=-1, type=int)
+@click.option('--mode', type=click.Choice(['structure', 'full', 'llm']),
+              help='Defaults to structure for IDs and full for a date range.')
+@click.option('--from', 'date_from', type=click.DateTime(formats=['%Y-%m-%d']))
+@click.option('--to', 'date_to', type=click.DateTime(formats=['%Y-%m-%d']))
+@click.option('--activity-type', help='In range mode, match the stored activity type exactly.')
+@click.option('--limit', type=click.IntRange(min=1, max=100), help='Maximum range batch size (default 20).')
+@click.option('--dry-run', is_flag=True, help='List selected rides without fetching streams or writing.')
+@click.option('--skip-existing', is_flag=True, help='In range mode, skip analytics with provenance and coverage.')
 @click.option('--pretty/--no-pretty', default=True, help='Pretty-print JSON output (default: pretty)')
 @click.option('--output-dir', default=None, help='Directory to write output files to')
 @with_appcontext
-def analyse_activity(user_id, activity_id, mode, pretty, output_dir):
-    """
-    Analyse one or more activities.
+def analyse_activity(user_id, activity_id, mode, date_from, date_to, activity_type, limit,
+                     dry_run, skip_existing, pretty, output_dir):
+    """Analyse explicit IDs or a half-open UTC date range without invoking Coach."""
+    range_mode = date_from is not None or date_to is not None
+    if range_mode:
+        if activity_id or not date_from or not date_to or date_from >= date_to:
+            raise click.UsageError("Provide either activity IDs or both --from and --to in order.")
+        mode = mode or 'full'
+        if mode == 'llm':
+            raise click.UsageError("Date ranges support deterministic structure and full modes only.")
+        if db.session.get(User, user_id) is None:
+            raise click.ClickException("Account not found.")
+        activity_id = _analysis_range(user_id, date_from, date_to, activity_type, limit or 20, skip_existing)
+        db.session.rollback()
+    else:
+        if not activity_id or activity_type or limit is not None or skip_existing:
+            raise click.UsageError("Provide activity IDs or a date range. Type, limit and skip-existing require dates.")
+        mode = mode or 'structure'
+        if dry_run:
+            owned = db.session.execute(select(Activity.id).where(
+                Activity.user_id == user_id, Activity.id.in_(activity_id),
+            )).scalars().all()
+            activity_id = [value for value in activity_id if value in owned]
 
-    mode=structure (default): classify workout type, persist to DB.
-    mode=full: classify + extract metrics at appropriate frequency, persist to DB.
-    """
-    import os
+    if range_mode or dry_run:
+        ids = ", ".join(map(str, activity_id)) or "none"
+        click.echo(f"Selected {len(activity_id)} activities (mode={mode}): {ids}")
+    if dry_run:
+        return
+
     indent = 2 if pretty else None
-
+    succeeded = failed = 0
     for act_id in activity_id:
         click.echo(f"\nAnalysing activity {act_id} (mode={mode})...")
-
-        # analyse the activity
-        result = activity_analyser.analyse_activity(user_id, act_id, mode=mode)
+        options = {"recalculate": True} if mode == "full" or range_mode else {}
+        result = activity_analyser.analyse_activity(user_id, act_id, mode=mode, **options)
 
         if not result['success']:
+            db.session.rollback()
+            failed += 1
             click.echo(f"  Error: {result['error']}", err=True)
+            if result.get('provider_error'):
+                retry = result.get('retry_after_s', 0)
+                suffix = f" Retry after {retry} seconds." if retry else ""
+                click.echo("  Stopping batch because Strava data is unavailable." + suffix, err=True)
+                break
             continue
-        
-        # output to console
-        if mode == 'llm':
+        succeeded += 1
+        if not range_mode and mode == 'llm':
             click.echo(json.dumps(result['llm_payload'], indent=indent))
-        else:
+        elif not range_mode:
             click.echo(json.dumps(result['console_summary'], indent=indent))
             if mode == 'full' and result.get('metrics'):
                 click.echo(json.dumps(result['metrics'], indent=indent))
@@ -672,7 +744,7 @@ def analyse_activity(user_id, activity_id, mode, pretty, output_dir):
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)
             identification = result['identification']
-            date_prefix    = identification.get('activity_date', '000000').replace('-', '')[2:]
+            date_prefix    = (identification.get('activity_date') or '000000').replace('-', '')[2:]
 
             if mode == 'llm':
                 llm_path = os.path.join(output_dir, f"{date_prefix}_{act_id}_llm_payload.json")
@@ -690,6 +762,11 @@ def analyse_activity(user_id, activity_id, mode, pretty, output_dir):
                     with open(ass_path, 'w', encoding='utf-8') as f:
                         f.write(json.dumps(result['metrics'], indent=indent))
                     click.echo(f"  Metrics written to {ass_path}", err=True)
+
+    if range_mode:
+        click.echo(f"Completed: {succeeded} succeeded, {failed} failed, {len(activity_id) - succeeded - failed} unprocessed.")
+        if failed:
+            raise click.exceptions.Exit(1)
 
 
 # --------------------------------------------------------------------------------------

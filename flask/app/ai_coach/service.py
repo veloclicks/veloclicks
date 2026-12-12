@@ -55,7 +55,11 @@ def _activity_payload(user_id: int, activity_id: int, *, refresh: bool = False) 
     prepared = json.dumps({'version': PAYLOAD_VERSION, 'payload': payload})
     saved = save_query.update({ActivityAnalytics.coaching_payload: prepared})
     if not saved and not refresh:
-        payload = json.loads(query.one().coaching_payload)['payload']
+        current = query.populate_existing().one().coaching_payload
+        if current is None:
+            db.session.rollback()
+            raise CoachingError("Activity analytics changed. Retry coaching.", 409)
+        payload = json.loads(current)['payload']
     db.session.commit()
     return payload
 
@@ -101,10 +105,20 @@ def generate_activity_insight(user_id: int, activity_id: int,
     if saved and not regenerate:
         return {"coaching": saved}
 
-    result = generate(_activity_payload(user_id, activity_id))
+    payload = _activity_payload(user_id, activity_id)
+    result = generate(payload)
     if not result.get("success"):
         raise CoachingError(result.get("error"), 500)
 
+    # A manual analytics refresh may finish while the provider is generating feedback.
+    # Lock the same analytics row before writing so a stale insight cannot reappear.
+    current = (ActivityAnalytics.query.filter_by(activity_id=activity_id, user_id=user_id)
+               .with_for_update().populate_existing().first())
+    cached = json.loads(current.coaching_payload) if current and current.coaching_payload else {}
+    if cached.get('version') != PAYLOAD_VERSION or cached.get('payload') != payload:
+        db.session.rollback()
+        raise CoachingError("Activity analytics changed. Retry coaching.", 409)
+    insight = _saved_insight(user_id, activity_id)
     if insight:
         insight.coach_insight = json.dumps(result["coaching"])
     else:

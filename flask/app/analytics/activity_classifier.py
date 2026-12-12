@@ -88,7 +88,7 @@ BIMODAL_MIN_VALLEY_DEPTH        = 0.35
 # ============================================================================ #
 
 def classify_activity(
-    user_id: int, activity_id: int, *, power_source: str | None = None, streams: dict | None = None,
+    user_id: int, activity_id: int, *, power_source: str | None = None, streams: dict | None = None, strict: bool = False,
 ) -> dict:
     """
     Classify an activity: fetch athlete + activity data, detect interval structure,
@@ -129,7 +129,7 @@ def classify_activity(
     raw = _analyse_activity_structure(
         user_id, activity_id,
         is_indoor=is_indoor, moving_time_s=moving_time_s,
-        measured=power_source == 'measured', streams=streams,
+        measured=power_source == 'measured', streams=streams, strict=strict,
     )
     structure = _json.loads(raw) if raw else {}
 
@@ -179,7 +179,7 @@ def _analyse_activity_structure(
     activity_id:   str,
     is_indoor:     bool = False,
     moving_time_s: Optional[float] = None,
-    *, measured: bool, streams: dict | None = None,
+    *, measured: bool, streams: dict | None = None, strict: bool = False,
 ) -> str:
     """
     Detect whether an activity is a structured interval session and characterise
@@ -203,8 +203,9 @@ def _analyse_activity_structure(
         return json.dumps(result)
 
     if streams is None:
-        streams = get_activity_streams(user_id, activity_id, ['time', 'watts', 'heartrate', 'cadence'])
-    laps = get_activity_laps(user_id, activity_id)
+        streams = get_activity_streams(user_id, activity_id, ['time', 'watts', 'heartrate', 'cadence'],
+                                       **({'strict': True} if strict else {}))
+    laps = get_activity_laps(user_id, activity_id, **({"strict": True} if strict else {}))
     if laps and len(laps) >= 4:
         hr = aligned_samples(streams or {}, {'hr': 'heartrate'}, measured=True)['hr']
         lap_structure = _structure_from_laps(laps, hr=hr, times=(streams or {}).get('time', {}).get('data'))

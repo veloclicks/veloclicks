@@ -7,7 +7,7 @@ from app.strava import strava_client
 from app.strava.constants import ACTIVITY_SUMMARY_FIELDS
 
 
-def get_access_token(user_id):
+def get_access_token(user_id, *, strict=False):
     """Refresh detail credentials under the same lock as queued imports."""
     user = db.session.get(User, user_id)
     if not user:
@@ -26,7 +26,8 @@ def get_access_token(user_id):
     if not user.strava_refresh_token:
         db.session.rollback()
         return None
-    data = strava_client.refresh_access_token(
+    refresh = strava_client.refresh_credentials if strict else strava_client.refresh_access_token
+    data = refresh(
         user.strava_refresh_token, current_app.config["STRAVA_CLIENT_ID"],
         current_app.config["STRAVA_CLIENT_SECRET"],
     )
