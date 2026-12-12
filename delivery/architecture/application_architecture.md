@@ -1,5 +1,12 @@
 # Application Architecture
 
+## Target production architecture
+
+![Target production application architecture](application_architecture.svg)
+
+Diagram conventions: [application architecture skill](../../.agents/skills/application-architecture/SKILL.md). MCP is proposed; the diagram is not a verified live infrastructure inventory. The existing narrative below is retained for historical and implementation context.
+
+
 Snapshot as of 2026-08-28. Reflects what's actually deployed, not aspirational config —
 see notes under each diagram for known gaps between the two.
 
