@@ -205,9 +205,14 @@ def create_oauth_app(*, issuer, resource, client, cookie_key, transaction, authe
     @app.after_request
     def secure_response(response):
         """Keep login, consent and OAuth credentials out of caches and referrers."""
+        # Chromium also checks form-action against the redirect after a POST.
+        # Allow only the registered HTTPS callback origin on the consent page.
+        form_action = "'self'"
+        if request.path == "/oauth/authorize":
+            form_action += f" {redirect_url.scheme}://{redirect_url.netloc}"
         response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                                  "X-Content-Type-Options": "nosniff",
-                                 "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                                 "Content-Security-Policy": f"default-src 'none'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'"})
         return response
 
     @app.get("/.well-known/oauth-authorization-server")
