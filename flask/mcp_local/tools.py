@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
+from shared_activities.delegation import MAX_STREAM_END
 from shared_activities.training_reads import ActivityFilters, PAGE_LIMIT, ReadError
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -69,3 +70,23 @@ def register_tools(server, read):
         Observed counts report how many rides contributed to each total.
         """
         return await read("summary", date_from, date_to)
+
+
+def register_stream_tool(server, read):
+    """Expose bounded historical comparisons on the remote transport."""
+    @server.tool(annotations=READ_ONLY)
+    async def get_activity_streams(
+        activity_id: Annotated[str, Field(pattern=r"^[1-9][0-9]{0,18}$")],
+        start_s: Annotated[int, Field(ge=0, lt=MAX_STREAM_END)],
+        end_s: Annotated[int, Field(gt=0, le=MAX_STREAM_END)],
+        streams: Annotated[list[Literal["time", "watts", "heartrate", "cadence"]],
+                           Field(min_length=1, max_length=4)] | None = None,
+        aggregation_s: Literal[1, 5, 30, 60] = 30,
+    ) -> CallToolResult:
+        """Compare an owned historical ride by elapsed seconds, with an exclusive end.
+
+        Each point is the observed mean in its bucket. Nulls indicate missing observations.
+        Power provenance and elapsed coverage are separate. Continue at next_start_s if truncated.
+        """
+        return await read("streams", int(activity_id), start_s, end_s,
+                          streams or ["watts", "heartrate", "cadence"], aggregation_s)

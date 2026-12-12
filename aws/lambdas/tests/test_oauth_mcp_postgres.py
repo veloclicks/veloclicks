@@ -6,9 +6,11 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock
 import json
 import os
 import re
+import sys
 
 import psycopg2
 import pytest
@@ -163,9 +165,9 @@ def test_remote_gateway_only_releases_data_after_authorization(application, stor
     spec.loader.exec_module(remote)
     _, engine = store
     monkeypatch.setenv("MCP_CONFIG_PARAMETER", "/fixture")
-    monkeypatch.setattr(remote, "configuration", lambda _: (engine, {
-        "client_id": "fixture", "cursor_key": KEY, "calls_per_minute": 1,
-    }))
+    config = {"client_id": "fixture", "cursor_key": KEY, "calls_per_minute": 1}
+    monkeypatch.setattr(remote, "configuration", lambda _: (engine, config))
+    monkeypatch.delenv("MCP_DELEGATED_API_URL", raising=False)
     headers = {"host": remote.HOST, "content-type": "application/json",
                "accept": "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25"}
 
@@ -209,6 +211,25 @@ def test_remote_gateway_only_releases_data_after_authorization(application, stor
     after = json.loads(invoke("tools/call", params, access)["body"])["result"]
     assert after["structuredContent"]["current_ftp_w"] == 220
     assert invoke("tools/call", params, access)["statusCode"] == 429
+
+    delegate = Mock()
+    delegate.streams.return_value = {"points": [{"time": 0, "watts": 120}]}
+    monkeypatch.setitem(sys.modules, "delegated_api",
+                        SimpleNamespace(DelegatedAPI=lambda *_: delegate))
+    monkeypatch.setenv("MCP_DELEGATED_API_URL", "https://fixture.test/delegated")
+    monkeypatch.setenv("AWS_REGION", "eu-west-2")
+    config["calls_per_minute"] = 5
+    listed = json.loads(invoke("tools/list")["body"])["result"]["tools"]
+    assert "get_activity_streams" in {tool["name"] for tool in listed}
+    streams = {"name": "get_activity_streams", "arguments": {
+        "activity_id": "21", "start_s": 0, "end_s": 30, "streams": ["watts"],
+    }}
+    before = json.loads(invoke("tools/call", streams)["body"])["result"]
+    assert before["isError"]
+    delegate.streams.assert_not_called()
+    after = json.loads(invoke("tools/call", streams, access)["body"])["result"]
+    assert after["structuredContent"] == delegate.streams.return_value
+    delegate.streams.assert_called_once_with(digest(access), 21, 0, 30, ["watts"], 30)
 
 
 def test_owner_can_disconnect_without_web_token(application):

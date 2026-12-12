@@ -1,4 +1,4 @@
-"""Stateless read-only MCP adapter for API Gateway HTTP API payload format 2.0."""
+"""Stateless MCP adapter for API Gateway HTTP API payload format 2.0."""
 
 from contextvars import ContextVar
 from functools import lru_cache
@@ -18,22 +18,16 @@ from mcp.types import CallToolResult, TextContent
 from sqlalchemy import create_engine, text
 from starlette.responses import JSONResponse, Response
 
-from mcp_local.tools import register_tools, tool_result
+from mcp_local.tools import register_stream_tool, register_tools, tool_result
+from shared_activities.delegation import ACCESS_QUERY, READ_SCOPE
 from shared_activities.training_reads import ReadError, TrainingReads
 
 ISSUER = "https://oauth.veloclicks.com"
 HOST = "mcp.veloclicks.com"
 METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
-READ_SCOPE = "activities:read"
 TOKEN = ContextVar("mcp_bearer", default=None)
 logger = logging.getLogger(__name__)
 
-# Restricted projection installed by the database administrator. Neither account
-# credentials nor refresh digests are accessible to this role.
-ACCESS_QUERY = text("""
-    SELECT account_id, scope FROM vc_mcp_active_access
-    WHERE access_digest=:digest AND issuer=:issuer AND resource=:resource AND client_id=:client_id
-""")
 ADMIT_QUERY = text("SELECT vc_mcp_admit(:owner, :maximum)")
 
 
@@ -62,7 +56,7 @@ def _error(message):
     return CallToolResult(content=[TextContent(type="text", text=message)], isError=True)
 
 
-def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=HOST):
+def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=HOST, delegated=None):
     """Configure stateless transport and resolve every protected tool's own identity."""
     if not client_id or len(cursor_key.encode()) < 32 or not 1 <= quota <= 600:
         raise ValueError("invalid_mcp_configuration")
@@ -86,8 +80,9 @@ def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=H
                 # Transaction-local settings also work through PostgreSQL poolers.
                 connection.execute(text("SET LOCAL statement_timeout = '2500ms'"))
                 stage = "access_lookup"
+                digest = sha256(token.encode()).hexdigest()
                 account = connection.execute(ACCESS_QUERY, {
-                    "digest": sha256(token.encode()).hexdigest(), "issuer": issuer,
+                    "digest": digest, "issuer": issuer,
                     "resource": resource, "client_id": client_id,
                 }).one_or_none()
                 if not account:
@@ -110,11 +105,16 @@ def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=H
                     status = "rate_limited"
                     return _error(status)
                 try:
+                    if delegated is not None and tool == "streams":
+                        stage = "delegated_api"
+                        return tool_result(delegated.streams(digest, *args, **kwargs))
                     stage = "training_read"
                     reads = TrainingReads(connection, account.account_id, cursor_key)
                     return tool_result(getattr(reads, tool)(*args, **kwargs))
                 except ReadError as error:
                     status = str(error)
+                    if status in ("invalid_token", "insufficient_scope"):
+                        return _challenge(host, status, "Reconnect your Veloclicks account.")
                     return _error(status)
         except Exception as error:
             original = getattr(error, "orig", error)
@@ -133,6 +133,8 @@ def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=H
         return await anyio.to_thread.run_sync(execute, TOKEN.get(), tool, args, kwargs)
 
     register_tools(server, read)
+    if delegated is not None:
+        register_stream_tool(server, read)
     sdk = server.streamable_http_app()
 
     async def app(scope, receive, send):
@@ -187,9 +189,13 @@ def handler(event, context):
     try:
         logging.getLogger("mcp").propagate = False
         engine, config = configuration(os.environ["MCP_CONFIG_PARAMETER"])
+        delegated = None
+        if url := os.getenv("MCP_DELEGATED_API_URL"):
+            from delegated_api import DelegatedAPI
+            delegated = DelegatedAPI(url, os.environ["AWS_REGION"])
         app = create_app(engine, client_id=config["client_id"], cursor_key=config["cursor_key"],
                          quota=int(config.get("calls_per_minute", 60)), host=host,
-                         issuer=os.getenv("OAUTH_ISSUER", ISSUER))
+                         issuer=os.getenv("OAUTH_ISSUER", ISSUER), delegated=delegated)
         response = Mangum(app, lifespan="on")(event, context)
         response.setdefault("headers", {})["cache-control"] = "no-store"
         if response.get("statusCode") == 200 and not response.get("isBase64Encoded"):

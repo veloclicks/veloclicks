@@ -5,6 +5,7 @@ import logging
 from dotenv import load_dotenv
 
 from flask import jsonify, Blueprint, request, g, redirect, current_app
+from app.analytics.stream_window import parse_window, summarize_streams
 from app.common.auth import require_auth
 from itsdangerous import BadData, URLSafeTimedSerializer
 from urllib.parse import urlencode
@@ -12,7 +13,9 @@ from urllib.parse import urlencode
 load_dotenv()
 from app.models import db, User, Activity, ActivityAnalytics
 from app.models.user import MembershipType
-from app.strava import service, synchronisation
+from app.strava import service, strava_client, synchronisation
+from app.strava.delegated_auth import require_delegated_auth
+from app.shared_activities.delegation import MAX_DELEGATED_BYTES
 from app.shared_activities import snapshot
 from app.shared_activities.pagination import ActivityCursor, InvalidPage, date_window, limit_value
 
@@ -208,6 +211,44 @@ def activity(id):
 # -------------------------------------------------------------------------------------------
 #                         Get activity streams by id
 # -------------------------------------------------------------------------------------------
+@strava_bp.get("/mcp-delegated/activity/<int:activity_id>/streams")
+@require_delegated_auth
+def delegated_activity_streams(activity_id):
+    """Return a bounded comparison after resolving the grant and activity owner."""
+    try:
+        start, end, aggregation, names = parse_window(request.args)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    activity = service.entitled_activity(g.user_id, activity_id) if 0 < activity_id < 2**63 else None
+    if activity is None:
+        return jsonify(error="activity_not_found"), 404
+    timeout = strava_client.REQUEST_TIMEOUT.set((0.5, 1.5))
+    try:
+        streams = service.get_activity_streams(g.user_id, activity_id, ["time", *names], strict=True)
+        if not streams or not streams.get("time", {}).get("data"):
+            return jsonify(error="streams_unavailable"), 404
+        power = None
+        if "watts" in names:
+            power = service.get_power_source(g.user_id, activity_id, activity.average_watts, strict=True)
+    except strava_client.StravaFailure as error:
+        if error.reason == "reconnect":
+            return jsonify(error="strava_reconnect"), 409
+        if error.reason == "rate_limit":
+            return jsonify(error="rate_limited"), 429
+        return jsonify(error="strava_unavailable"), 502
+    finally:
+        strava_client.REQUEST_TIMEOUT.reset(timeout)
+    try:
+        response = jsonify(summarize_streams(streams, start=start, end=end, aggregation=aggregation,
+                                             names=names, power_source=power))
+    except ValueError:
+        return jsonify(error="streams_unavailable"), 404
+    if response.calculate_content_length() > MAX_DELEGATED_BYTES:
+        return jsonify(error="response_too_large_reduce_window"), 422
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @strava_bp.route("/activity/<int:id>/streams", methods=["GET"])
 @require_auth
 def activity_streams(id):

@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 import logging
 import requests
 
@@ -29,10 +30,13 @@ class StravaFailure(Exception):
 PAGE_SIZE = 100
 
 
+REQUEST_TIMEOUT = ContextVar("strava_request_timeout", default=(3, 8))
+
+
 def _request(method, url, **kwargs):
     """Bound network waits and classify recoverable upstream failures."""
     try:
-        response = requests.request(method, url, timeout=(3, 8), **kwargs)
+        response = requests.request(method, url, timeout=REQUEST_TIMEOUT.get(), **kwargs)
     except requests.RequestException as error:
         raise StravaFailure("upstream") from error
     if response.status_code == 429:

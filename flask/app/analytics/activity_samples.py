@@ -15,7 +15,9 @@ def aligned_samples(streams: dict, columns: dict[str, str], *, measured: bool) -
         ).reindex(range(len(times)))
         for column, key in columns.items()
     }, index=range(len(times)))
-    frame['elapsed_s'] = times
+    seconds = pd.to_numeric(pd.Series(times, index=frame.index), errors='coerce')
+    valid = seconds.ge(0) & seconds.lt(2**63) & seconds.mod(1).eq(0)
+    frame = frame.loc[valid].assign(elapsed_s=seconds.loc[valid].astype('int64'))
     frame = frame.dropna(subset=['elapsed_s']).drop_duplicates('elapsed_s', keep='last')
     frame = frame.set_index('elapsed_s').sort_index()
     for column, key in columns.items():
@@ -31,7 +33,8 @@ def aligned_samples(streams: dict, columns: dict[str, str], *, measured: bool) -
     return frame
 
 
-def elapsed_samples(frame: pd.DataFrame, elapsed_s: int | None = None) -> pd.DataFrame:
+def elapsed_samples(frame: pd.DataFrame, elapsed_s: int | None = None, *,
+                    start: int = 0, end: int | None = None) -> pd.DataFrame:
     """Hold each sample until the next timestamp, capped at the median recording step.
 
     The last timestamp is an exclusive endpoint. Missing samples and elapsed gaps
@@ -41,8 +44,10 @@ def elapsed_samples(frame: pd.DataFrame, elapsed_s: int | None = None) -> pd.Dat
     if frame.empty:
         return frame
     timestamps = frame.index
-    end = min(timestamps[-1], elapsed_s) if elapsed_s else timestamps[-1]
-    seconds = pd.RangeIndex(timestamps[0], end, name='elapsed_s')
+    terminal = min(timestamps[-1], elapsed_s) if elapsed_s else timestamps[-1]
+    lower = max(start, timestamps[0])
+    upper = min(end, terminal) if end is not None else terminal
+    seconds = pd.RangeIndex(lower, max(lower, upper), name='elapsed_s')
     cadence = ceil(timestamps.to_series().diff().median()) if len(frame) > 1 else 0
     source = timestamps.to_series().reindex(seconds, method='ffill')
     covered = seconds.to_series() - source < cadence

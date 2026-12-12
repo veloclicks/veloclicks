@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Veloclicks read-only MCP resource server
+Description: Veloclicks MCP resource server
 
 Parameters:
   OAuthDomainName:
@@ -17,7 +17,65 @@ Parameters:
     Type: String
     AllowedPattern: '^/veloclicks/[A-Za-z0-9_/-]+$'
 
+  FlaskFunctionArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:[a-z0-9-]+:lambda:[a-z0-9-]+:[0-9]{12}:function:[a-zA-Z0-9_:-]+$'
+
+Conditions:
+  EnableDelegation: !Not [!Equals [!Ref FlaskFunctionArn, '']]
+
 Resources:
+  DelegatedApi:
+    Type: AWS::Serverless::Api
+    Condition: EnableDelegation
+    Properties:
+      StageName: delegated
+      EndpointConfiguration: REGIONAL
+      MethodSettings:
+        - HttpMethod: '*'
+          ResourcePath: '/*'
+          DataTraceEnabled: false
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+      DefinitionBody:
+        swagger: '2.0'
+        info:
+          title: Veloclicks MCP delegation
+        securityDefinitions:
+          awsSigv4:
+            type: apiKey
+            name: Authorization
+            in: header
+            x-amazon-apigateway-authtype: awsSigv4
+        paths:
+          /strava/mcp-delegated/activity/{activity_id}/streams:
+            get:
+              parameters:
+                - name: activity_id
+                  in: path
+                  required: true
+                  type: string
+              security:
+                - awsSigv4: []
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FlaskFunctionArn}/invocations'
+              responses:
+                '200':
+                  description: Bounded activity streams
+
+  DelegatedStreamsInvocation:
+    Type: AWS::Lambda::Permission
+    Condition: EnableDelegation
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref FlaskFunctionArn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/GET/strava/mcp-delegated/activity/*/streams'
+
+
   McpAccessLogs:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -52,11 +110,22 @@ Resources:
           OAUTH_ISSUER: !Sub 'https://${OAuthDomainName}'
           MCP_HOST: !Ref McpDomainName
           MCP_CONFIG_PARAMETER: !Ref ConfigParameter
+          MCP_DELEGATED_API_URL: !If
+            - EnableDelegation
+            - !Sub 'https://${DelegatedApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/delegated'
+            - !Ref AWS::NoValue
       Policies:
         - Statement:
             - Effect: Allow
               Action: ssm:GetParameter
               Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ConfigParameter}'
+        - !If
+          - EnableDelegation
+          - Statement:
+              - Effect: Allow
+                Action: execute-api:Invoke
+                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DelegatedApi}/delegated/GET/strava/mcp-delegated/activity/*/streams'
+          - !Ref AWS::NoValue
       Events:
         Mcp:
           Type: HttpApi
@@ -72,3 +141,8 @@ Resources:
             Path: /.well-known/oauth-protected-resource/mcp
             Method: GET
             PayloadFormatVersion: '2.0'
+
+Outputs:
+  DelegatedCallerRoleArn:
+    Condition: EnableDelegation
+    Value: !GetAtt McpFunctionRole.Arn
