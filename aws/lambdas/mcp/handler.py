@@ -75,13 +75,17 @@ def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=H
     def execute(token, tool, args, kwargs):
         """Authorize, admit and read using explicit connection ownership."""
         started, request_id, status = perf_counter(), uuid4().hex, "ok"
+        stage = "token_check"
         try:
             if token is None:
                 status = "invalid_token"
                 return _challenge(host, status, "Connect your Veloclicks account to continue.")
+            stage = "connect"
             with engine.begin() as connection:
+                stage = "statement_timeout"
                 # Transaction-local settings also work through PostgreSQL poolers.
                 connection.execute(text("SET LOCAL statement_timeout = '2500ms'"))
+                stage = "access_lookup"
                 account = connection.execute(ACCESS_QUERY, {
                     "digest": sha256(token.encode()).hexdigest(), "issuer": issuer,
                     "resource": resource, "client_id": client_id,
@@ -94,22 +98,31 @@ def create_app(engine, *, client_id, cursor_key, quota=60, issuer=ISSUER, host=H
                     return _challenge(host, status, "Grant activity read access to continue.")
                 # A transactional advisory lock limits concurrent reads to one per
                 # account without a persistent lease surviving Lambda failure.
+                stage = "advisory_lock"
                 locked = connection.scalar(text("SELECT pg_try_advisory_xact_lock(41037, :owner)"),
                                            {"owner": account.account_id})
                 if not locked:
                     status = "rate_limited"
                     return _error(status)
+                stage = "quota"
                 admitted = connection.scalar(ADMIT_QUERY, {"owner": account.account_id, "maximum": quota})
                 if not admitted:
                     status = "rate_limited"
                     return _error(status)
                 try:
+                    stage = "training_read"
                     reads = TrainingReads(connection, account.account_id, cursor_key)
                     return tool_result(getattr(reads, tool)(*args, **kwargs))
                 except ReadError as error:
                     status = str(error)
                     return _error(status)
-        except Exception:
+        except Exception as error:
+            original = getattr(error, "orig", error)
+            sqlstate = getattr(original, "pgcode", None) or getattr(original, "sqlstate", None)
+            if not isinstance(sqlstate, str) or not fullmatch(r"[A-Z0-9]{5}", sqlstate):
+                sqlstate = "unknown"
+            logger.error("mcp_store_failure request_id=%s tool=%s stage=%s exception=%s driver_exception=%s sqlstate=%s",
+                         request_id, tool, stage, type(error).__name__, type(original).__name__, sqlstate)
             status = "training_store_unavailable"
             return _error(status)
         finally:
