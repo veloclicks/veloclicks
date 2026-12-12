@@ -146,3 +146,8 @@ Linked In : [https://www.linkedin.com/in/patrick-lowry-london]
 ---
 
 *This project showcases full-stack development capabilities including modern frontend frameworks, robust backend APIs, database management, third-party integrations, and containerized deployment strategies.*
+
+
+## Administrative CLI
+
+See [Admin CLI commands and historical repair examples](flask/app/admin/README.md). Planned changes are tracked in [the delivery backlog](delivery/backlog/README.md).
