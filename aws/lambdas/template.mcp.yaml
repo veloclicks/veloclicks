@@ -42,6 +42,7 @@ Resources:
         swagger: '2.0'
         info:
           title: Veloclicks MCP delegation
+          version: '1.0'
         securityDefinitions:
           awsSigv4:
             type: apiKey
