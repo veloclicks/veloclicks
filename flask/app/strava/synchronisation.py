@@ -69,31 +69,46 @@ def _set_window(job: ActivitySyncJob, kind: str, start: int, end: int, now: date
     job.error = None
 
 
+def historical_bounds(tier: str, window: tuple[int, int], now: datetime | None = None) -> tuple[int, int]:
+    """Clip a requested epoch interval to the rider's history and the current UTC second."""
+    now = now or _now()
+    cutoff = max(_epoch(FULL_HISTORY_START), _epoch(activity_cutoff(tier, now)))
+    return max(cutoff, window[0]), min(_epoch(now), window[1])
+
+
 def enqueue(user_id: int, kind: str = "automatic", window: tuple[int, int] | None = None,
-            *, locked_user: User | None = None) -> dict:
+            *, locked_user: User | None = None, report_outcome: bool = False) -> dict:
     """Claim one sync slot or return the currently active or blocked job."""
+    def outcome(queued=False, effective_window=None):
+        """Expose whether this caller claimed the slot without changing the REST contract."""
+        state = status(user_id)
+        if report_outcome:
+            state.update(queued=queued, effective_window=effective_window)
+        return state
+
     user = locked_user or _lock_user(user_id)
     if not user:
-        return status(user_id)
+        return outcome()
     job = db.session.get(ActivitySyncJob, user_id)
     if job and (job.status in ACTIVE or job.status == "reconnect") and locked_user is None:
         db.session.commit()
-        return status(user_id)
+        return outcome()
     if not (user.strava_access_token or user.strava_refresh_token):
         db.session.commit()
-        return status(user_id)
+        return outcome()
     now = _now()
     if job and job.error == "rate_limit" and job.next_attempt.replace(tzinfo=timezone.utc) > now:
         db.session.commit()
-        return status(user_id)
+        return outcome()
     end = _epoch(now)
-    cutoff = max(_epoch(FULL_HISTORY_START), _epoch(activity_cutoff(user.membership_type.value, now)))
     if kind == "historical":
-        start, requested_end = window
-        end = min(end, requested_end)
-        start = max(cutoff, start)
+        start, end = historical_bounds(user.membership_type.value, window, now)
+        if report_outcome and start >= end:
+            db.session.rollback()
+            return outcome(effective_window=(start, end))
         window_kind = "requested"
     else:
+        cutoff = max(_epoch(FULL_HISTORY_START), _epoch(activity_cutoff(user.membership_type.value, now)))
         start = _epoch(now - timedelta(days=RECENT_DAYS))
         if kind == "manual" and job and job.recent_watermark:
             start = max(_epoch(previous_year(now)), job.recent_watermark)
@@ -106,7 +121,7 @@ def enqueue(user_id: int, kind: str = "automatic", window: tuple[int, int] | Non
     if start >= end:
         _schedule_gap(user, job, now, end)
     db.session.commit()
-    return status(user_id)
+    return outcome(queued=start < end, effective_window=(start, end))
 
 
 def connect(user_id: int, exchange) -> dict:

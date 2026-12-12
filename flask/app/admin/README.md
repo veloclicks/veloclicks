@@ -209,15 +209,21 @@ docker compose exec app flask admin analyse-activity --user-id 1 --mode full 212
 ```
 Replace the example account and activity IDs with your own. This persists classification and execution analytics, without calling the AI Coach. The separate calculate-metrics command handles power curves, zones and TSS.
 
-## Historical repair workflow (planned; not implemented yet)
+## Recover missing Strava activities from 2026
 
-After the linked implementation tasks are completed, verify the target database/account and worker configuration. Example: recover missing September–December 2026 activities, then calculate recent indoor analytics.
+Use a local or otherwise approved environment and start its existing durable worker. Docker Compose calls the app service `flask` and the worker service `activities-worker`.
 
 ```bash
-docker compose exec app flask admin sync-activities --user-id 1 --from 2026-09-12 --to 2026-12-13 --dry-run
-docker compose exec app flask admin sync-activities --user-id 1 --from 2026-09-12 --to 2026-12-13
-# Wait for the existing worker to finish the requested window.
-docker compose exec app flask admin analyse-activity --user-id 1 --from 2026-09-12 --to 2026-12-13 --activity-type VirtualRide --limit 20 --dry-run
-docker compose exec app flask admin analyse-activity --user-id 1 --from 2026-09-12 --to 2026-12-13 --activity-type VirtualRide --limit 20
+docker compose up -d flask activities-worker
+docker compose exec flask flask admin sync-activities --user-id 1 --from 2026-01-01 --to 2027-01-01 --dry-run
+docker compose exec flask flask admin sync-activities --user-id 1 --from 2026-01-01 --to 2027-01-01
+docker compose exec flask flask admin sync-activities --user-id 1 --status
 ```
-Dates are UTC, end exclusive (future end clipped for sync). Repeat with --skip-existing for missing analytics or narrower date windows to refresh all older results. No AI Coach calls. Confirm CLI syntax and status commands against implementation before running. See [sync spec](../../../codex/20261212_cli_historical_sync.md) and [analytics spec](../../../codex/20261212_cli_batch_analytics.md).
+
+The dates are UTC with an exclusive end. The maximum requested window is one calendar year. The command prints the effective dates after clipping to membership entitlement and the current time. Dry run only reads account and queue state. A connected Strava account is required to enqueue. If work is already active or waiting out a rate limit, check status and retry the requested window when the slot is free.
+
+The worker rechecks the requested range even if coverage already exists. It inserts missing IDs without updating existing rides or analytics, and retains its normal page retry and snapshot behavior. The CLI returns after enqueueing. The fixture regression uses the dates and command forms above and covers duplicate IDs, boundaries and rate limits.
+
+## Batch analytics workflow (planned)
+
+See [the analytics spec](../../../codex/20261212_cli_batch_analytics.md).

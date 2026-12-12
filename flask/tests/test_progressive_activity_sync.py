@@ -244,3 +244,61 @@ def test_oauth_queues_recent_work_with_signed_owner_and_required_scope(app, monk
     assert "/activities?strava_connected=true" in response.location
     supplied.assert_called_once()
     assert sync.status(1)["syncing"]
+
+
+def test_admin_historical_repair_revisits_coverage_without_updating_rides(app, monkeypatch):
+    """The documented repair command preserves rides and analytics and imports only missing IDs."""
+    from app.models.analytics import ActivityAnalytics
+
+    monkeypatch.setattr(sync, "_now", lambda: datetime(2026, 12, 12, 12, tzinfo=timezone.utc))
+    earliest = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+    db.session.add_all([
+        Activity(id=2, user_id=1, name="Original ride", start_date=earliest.replace(tzinfo=None)),
+        ActivityAnalytics(activity_id=2, user_id=1, execution_data='{"saved": true}'),
+        SyncHistory(user_id=1, from_date=earliest, to_date=end),
+    ])
+    db.session.commit()
+    args = ["admin", "sync-activities", "--user-id", "1", "--from", "2026-01-01", "--to", "2027-01-01"]
+    cli = app.test_cli_runner()
+    preview = cli.invoke(args=args + ["--dry-run"])
+    assert preview.exit_code == 0 and "2026-12-12T12:00:00+00:00" in preview.output
+    assert _job() is None
+    queued = cli.invoke(args=args)
+    assert queued.exit_code == 0 and "Historical job queued." in queued.output
+    assert _job().kind == "requested"
+    duplicate = cli.invoke(args=args)
+    assert duplicate.exit_code == 0 and "No historical job was queued." in duplicate.output
+    assert "--status" in cli.invoke(args=["admin", "sync-activities", "--help"]).output
+    low, high = int(earliest.timestamp()), int(end.timestamp())
+    fetch = Mock(side_effect=[
+        strava_client.StravaFailure("rate_limit", 90),
+        [_ride(1, low - 1), {**_ride(2, low), "name": "New name"}, _ride(3, low), _ride(3, low), _ride(4, high)],
+    ])
+    monkeypatch.setattr(strava_client, "fetch_activity_page", fetch)
+    assert sync.process_one("fixture", "fixture")
+    status = cli.invoke(args=["admin", "sync-activities", "--user-id", "1", "--status"])
+    assert "retry" in status.output and "rate_limit" in status.output
+    assert not sync.process_one("fixture", "fixture")
+    monkeypatch.setattr(sync, "_now", lambda: end + timedelta(seconds=90))
+    assert sync.process_one("fixture", "fixture")
+    assert [row.id for row in Activity.query.order_by(Activity.id)] == [2, 3]
+    assert db.session.get(Activity, 2).name == "Original ride"
+    assert ActivityAnalytics.query.one().execution_data == '{"saved": true}'
+    assert _job().status == "complete"
+
+
+def test_admin_historical_window_validation_and_entitlement(app, monkeypatch):
+    """Basic users see the rolling cutoff and disconnected accounts stay unqueued."""
+    monkeypatch.setattr(sync, "_now", lambda: datetime(2026, 12, 12, tzinfo=timezone.utc))
+    cli = app.test_cli_runner()
+    args = ["admin", "sync-activities", "--user-id", "1"]
+    clipped = cli.invoke(args=args + ["--from", "2025-11-01", "--to", "2026-11-01", "--dry-run"])
+    assert clipped.exit_code == 0 and "2025-12-12T00:00:00+00:00" in clipped.output
+    assert cli.invoke(args=args + ["--from", "2025-01-01", "--to", "2026-12-12"]).exit_code == 2
+    rider = db.session.get(User, 1)
+    rider.strava_access_token = rider.strava_refresh_token = None
+    db.session.commit()
+    blocked = cli.invoke(args=args + ["--from", "2026-01-01", "--to", "2027-01-01"])
+    assert blocked.exit_code == 0 and "Reconnect Strava" in blocked.output
+    assert _job() is None

@@ -30,7 +30,7 @@ import logging
 import json
 import os
 from flask.cli import with_appcontext
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import extract
 
 from app.models import db
@@ -44,6 +44,8 @@ from app.profile import tools as profile_tools
 from app.profile.training_zones import populate_zones
 from app.ai_coach.gateway import get_coaching
 from app.ai_coach.service import CoachingError, generate_activity_insight
+from app.shared_activities.entitlement import previous_year
+from app.strava import synchronisation
 from app.strava.service import get_activity_streams
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,55 @@ def admin():
     Use 'flask admin COMMAND --help' for detailed help on each command.
     """
     pass
+
+
+def _sync_status(state):
+    """Display the worker state and revision without exposing connection credentials."""
+    message = f"Status: {state['status']} (revision {state['revision']})"
+    if state["error"]:
+        message += f", reason: {state['error']}"
+    if state["reconnect"]:
+        message += ". Reconnect Strava before queuing work."
+    click.echo(message)
+
+
+@admin.command("sync-activities")
+@click.option("--user-id", required=True, type=click.IntRange(min=1))
+@click.option("--from", "date_from", type=click.DateTime(formats=["%Y-%m-%d"]))
+@click.option("--to", "date_to", type=click.DateTime(formats=["%Y-%m-%d"]))
+@click.option("--dry-run", is_flag=True, help="Show the effective window and existing state without enqueueing.")
+@click.option("--status", "status_only", is_flag=True, help="Show the worker state for this account.")
+@with_appcontext
+def sync_activities(user_id, date_from, date_to, dry_run, status_only):
+    """Queue a historical Strava repair for a UTC half-open window."""
+    if status_only and (date_from or date_to or dry_run):
+        raise click.UsageError("--status cannot be combined with dates or --dry-run.")
+    if not status_only and (date_from is None or date_to is None or date_from >= date_to):
+        raise click.UsageError("Specify --from and --to with --from before --to.")
+    if date_from and date_from < previous_year(date_to):
+        raise click.UsageError("The requested window must be no longer than one calendar year.")
+    state = synchronisation.status(user_id)
+    if state["tier"] is None:
+        raise click.ClickException("Account not found.")
+    if status_only:
+        _sync_status(state)
+        return
+    window = tuple(int(value.replace(tzinfo=timezone.utc).timestamp()) for value in (date_from, date_to))
+    start, end = synchronisation.historical_bounds(state["tier"], window)
+    if start >= end:
+        raise click.ClickException("No eligible elapsed time in the requested window.")
+    click.echo("Effective UTC window: " + " to ".join(
+        datetime.fromtimestamp(value, timezone.utc).isoformat() for value in (start, end)
+    ) + " (end exclusive)")
+    if dry_run:
+        click.echo("Dry run. No historical job was queued.")
+    else:
+        state = synchronisation.enqueue(user_id, kind="historical", window=window, report_outcome=True)
+        if state["queued"]:
+            click.echo("Historical job queued.")
+        else:
+            click.echo("No historical job was queued.")
+    _sync_status(state)
 
 
 # --------------------------------------------------------------------------
