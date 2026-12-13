@@ -216,3 +216,46 @@ def test_sync_reuses_manual_slot_and_imports_only_missing(delegation, monkeypatc
     assert [(item.id, item.user_id) for item in Activity.query.order_by(Activity.id)] == [(21, 1), (22, 2), (23, 1)]
     assert db.session.get(Activity, 21).name == "Stored ride"
     assert ActivityAnalytics.query.one().execution_data == '{"stored": true}'
+
+
+def test_terrain_observations_and_partial_buckets(delegation, monkeypatch):
+    fetch = Mock(return_value={
+        "time": {"data": [12, 9, 18, 14, 10, 13]},
+        "grade_smooth": {"data": [-8, 99, -2, None, -4, 0]},
+        "altitude": {"data": [104, 999, 120, 106, 100]},
+        "distance": {"data": [505, 490, 560, None, 500, 515]},
+    })
+    monkeypatch.setattr(service, "get_activity_streams", fetch)
+    power = Mock()
+    monkeypatch.setattr(service, "get_power_source", power)
+    params = {"start_s": 10, "end_s": 18, "types": "time,grade_smooth,altitude,distance"}
+    response = call(delegation, query={**params, "aggregation_s": 5})
+    assert response.status_code == 200
+    assert response.json["units"] == {"time": "s", "grade_smooth": "%", "altitude": "m", "distance": "m"}
+    assert response.json["points"] == [
+        {"time": 10, "grade_smooth": -4, "altitude": 103.33, "distance": 515},
+        {"time": 15, "grade_smooth": None, "altitude": None, "distance": None},
+    ]
+    assert all(signal["observed_samples"] == 3 for signal in response.json["coverage"].values())
+    fetch.assert_called_once_with(1, 21, ["time", "grade_smooth", "altitude", "distance"], strict=True)
+    power.assert_not_called()
+
+    native = call(delegation, query={**params, "aggregation_s": 1}).json["points"]
+    assert native[0] == {"time": 10, "grade_smooth": -4, "altitude": 100, "distance": 500}
+    assert native[1] == {"time": 11, "grade_smooth": None, "altitude": None, "distance": None}
+    assert native[3] == {"time": 13, "grade_smooth": 0, "altitude": None, "distance": 515}
+    assert native[-1]["time"] == 17
+
+
+def test_terrain_preserves_point_and_byte_caps(delegation, monkeypatch):
+    from app.strava import routes
+
+    monkeypatch.setattr(service, "get_activity_streams", lambda *args, **kwargs: {"time": {"data": [0, 2]}})
+    params = {"start_s": 0, "end_s": 300, "types": "distance", "aggregation_s": 1}
+    response = call(delegation, query=params)
+    assert response.status_code == 200
+    assert response.json["truncated"] and response.json["next_start_s"] == 240
+    assert len(response.json["points"]) == 240
+    assert response.json["points"][0] == {"time": 0, "distance": None}
+    monkeypatch.setattr(routes, "MAX_DELEGATED_BYTES", 100)
+    assert call(delegation, query={**params, "types": "grade_smooth,altitude,distance"}).status_code == 422

@@ -220,16 +220,20 @@ def test_remote_gateway_only_releases_data_after_authorization(application, stor
     monkeypatch.setenv("AWS_REGION", "eu-west-2")
     config["calls_per_minute"] = 5
     listed = json.loads(invoke("tools/list")["body"])["result"]["tools"]
-    assert "get_activity_streams" in {tool["name"] for tool in listed}
+    stream_tool = next(tool for tool in listed if tool["name"] == "get_activity_streams")
+    assert set(stream_tool["inputSchema"]["properties"]["streams"]["anyOf"][0]["items"]["enum"]) == {
+        "time", "watts", "heartrate", "cadence", "grade_smooth", "altitude", "distance",
+    }
+    requested = ["time", "watts", "heartrate", "cadence", "grade_smooth", "altitude", "distance"]
     streams = {"name": "get_activity_streams", "arguments": {
-        "activity_id": "21", "start_s": 0, "end_s": 30, "streams": ["watts"],
+        "activity_id": "21", "start_s": 0, "end_s": 30, "streams": requested,
     }}
     before = json.loads(invoke("tools/call", streams)["body"])["result"]
     assert before["isError"]
     delegate.streams.assert_not_called()
     after = json.loads(invoke("tools/call", streams, access)["body"])["result"]
     assert after["structuredContent"] == delegate.streams.return_value
-    delegate.streams.assert_called_once_with(digest(access), 21, 0, 30, ["watts"], 30)
+    delegate.streams.assert_called_once_with(digest(access), 21, 0, 30, requested, 30)
 
     tools = {tool["name"]: tool for tool in listed}
     assert tools["sync_activities"]["annotations"]["readOnlyHint"] is False

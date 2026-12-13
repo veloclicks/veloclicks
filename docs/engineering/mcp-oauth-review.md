@@ -37,3 +37,21 @@ For the framework-independent MCP suite, use the [separate MCP-only test environ
 The optional `FlaskFunctionArn` parameter in the MCP stack enables IAM-authenticated REST API Gateway routes into the existing Veloclicks Flask Lambda. Configure that Lambda with `MCP_DELEGATE_ROLE_ARN` from the stack's `DelegatedCallerRoleArn` output, and set `MCP_OAUTH_ISSUER`, `MCP_RESOURCE` and `MCP_OAUTH_CLIENT_ID` to the same issuer, full resource URL and client ID used by the MCP Lambda. Give the Flask DB role SELECT on the existing `vc_mcp_active_access` projection if needed. The MCP DB role retains its current grants. The delegated API passes a SigV4-signed digest and Flask resolves the active account, checks activity ownership and entitlement, then fetches the streams from Strava. Verify IAM principal propagation through Zappa and keep Gateway data tracing disabled.
 
 The same delegated API supports `sync_activities` and `get_sync_status` using the existing `activities:read` grant. Use the enqueue tool only when the rider explicitly requests an import. It reuses the manual job slot and existing worker, which imports only missing activities. Status reports the current account revision. No OAuth client changes or additional approval prompt are required.
+
+### Terrain and distance comparisons
+
+Request terrain alongside power and cadence from the same historical activity window.
+
+```json
+{
+  "activity_id": "20986000902",
+  "start_s": 600,
+  "end_s": 900,
+  "streams": ["watts", "cadence", "grade_smooth", "altitude", "distance"],
+  "aggregation_s": 5
+}
+```
+
+The window includes the start and excludes the end. Gradient (`grade_smooth`) is in percent, including negative values. Altitude is in metres. Each bucket averages the available observations for these signals. Distance is cumulative metres from the start of the ride. Each bucket returns its last observed distance, preserving that total in partial windows. Use `aggregation_s: 1` for individual observations on the elapsed-second grid. Missing observations produce null values. Requests that omit `streams` still return power, heart rate and cadence by default.
+
+For larger terrain requests, shorten the time window or increase the bucket size if the response exceeds the size limit.

@@ -1,10 +1,14 @@
 """Shared OAuth grant lookup and bounds for delegated training tools."""
 
+from typing import Literal, get_args
+
 from sqlalchemy import text
 
 READ_SCOPE = "activities:read"
 GRANT_HEADER = "X-Veloclicks-Grant"
-STREAM_NAMES = ("time", "watts", "heartrate", "cadence")
+StreamName = Literal["time", "watts", "heartrate", "cadence", "grade_smooth", "altitude", "distance"]
+STREAM_NAMES = get_args(StreamName)
+DEFAULT_STREAMS = ("watts", "heartrate", "cadence")
 AGGREGATION_SECONDS = (1, 5, 30, 60)
 MAX_STREAM_END = 86_400
 MAX_STREAM_POINTS = 240

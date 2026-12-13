@@ -3,11 +3,14 @@
 from math import ceil, isfinite
 
 from app.shared_activities.delegation import (
-    AGGREGATION_SECONDS, MAX_STREAM_END, MAX_STREAM_POINTS, STREAM_NAMES,
+    AGGREGATION_SECONDS, DEFAULT_STREAMS, MAX_STREAM_END, MAX_STREAM_POINTS, STREAM_NAMES,
 )
 from .activity_samples import aligned_samples, elapsed_samples
 
-UNITS = {"time": "s", "watts": "W", "heartrate": "bpm", "cadence": "rpm"}
+UNITS = {
+    "time": "s", "watts": "W", "heartrate": "bpm", "cadence": "rpm",
+    "grade_smooth": "%", "altitude": "m", "distance": "m",
+}
 
 
 def parse_window(args):
@@ -21,7 +24,7 @@ def parse_window(args):
         aggregation = int(args.get("aggregation_s", "30"))
     except (ValueError, KeyError) as error:
         raise ValueError("invalid_stream_window") from error
-    names = args.get("types", "watts,heartrate,cadence").split(",")
+    names = args.get("types", ",".join(DEFAULT_STREAMS)).split(",")
     if not 0 <= start < end <= MAX_STREAM_END or aggregation not in AGGREGATION_SECONDS:
         raise ValueError("invalid_stream_window")
     if len(names) != len(set(names)) or any(name not in STREAM_NAMES for name in names):
@@ -30,7 +33,7 @@ def parse_window(args):
 
 
 def summarize_streams(streams, *, start, end, aggregation, names, power_source):
-    """Average valid observations per bucket and report elapsed coverage separately."""
+    """Summarize aligned observations per bucket and report elapsed coverage separately."""
     effective_end = min(end, start + aggregation * MAX_STREAM_POINTS)
     samples = aligned_samples(streams, {name: name for name in names},
                               measured=power_source in ("measured", "estimated"))
@@ -40,7 +43,9 @@ def summarize_streams(streams, *, start, end, aggregation, names, power_source):
     # Restrict the expansion to this window plus the preceding recorder sample.
     # Preserve the recorder's normal cadence when trimming a short window.
     covered = elapsed_samples(samples, end=effective_end, start=start)
-    means = selected.groupby((selected.index - start) // aggregation).mean()
+    reducers = {name: "last" if name == "distance" else "mean" for name in names}
+    buckets = selected.groupby((selected.index - start) // aggregation)
+    values = buckets.agg(reducers) if reducers else selected
     points = []
     coverage = {}
     for name in names:
@@ -49,7 +54,7 @@ def summarize_streams(streams, *, start, end, aggregation, names, power_source):
     for bucket in range(ceil((effective_end - start) / aggregation)):
         point = {"time": start + bucket * aggregation}
         for name in names:
-            value = means.at[bucket, name] if bucket in means.index else float("nan")
+            value = values.at[bucket, name] if bucket in values.index else float("nan")
             point[name] = round(float(value), 2) if isfinite(value) else None
         points.append(point)
     return {"start_s": start, "end_s": effective_end, "requested_end_s": end,
