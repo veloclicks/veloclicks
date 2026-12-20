@@ -10,7 +10,7 @@
 Implement, test, and—once safe and verified—deploy the changes below. Work autonomously on routine implementation. Follow these repository documents **before editing code**:
 
 1. `docs/architecture/principles.md` — binding architecture principles AP-01 through AP-04.
-2. `docs/engineering/standards.md` — coding, docstring, comments, testing and layering standards.
+2. `delivery/build/engineering-standards.md` — coding, docstring, comments, testing and layering standards.
 3. `architecture/decisions.md` — recorded architecture decisions.
 4. `docs/cheat_sheet.md` — actual local startup, test environment, production deployment commands and endpoints.
 5. `claude.md` and `architecture/README.md` — existing deployment and architecture context.

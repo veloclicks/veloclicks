@@ -28,7 +28,7 @@
 | Require S256 PKCE, audience-bound opaque tokens and rotating refresh tokens with family revocation. | Authlib handles the grants. Transactional persistence enforces one-time exchanges and closes used token families on replay. |
 | Require staging compatibility, regression results and deployment review before public activation. | Client callbacks, gateway behavior and production routing need environment-specific verification. |
 
-The owner approved this design. See [Phase 0](mcp_phase_0.md) for compatibility and rollout gates.
+The owner approved this design. See [Phase 0](../../analyse/mcp_phase_0.md) for compatibility and rollout gates.
 
 ## Deployment
 

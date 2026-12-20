@@ -1,6 +1,6 @@
 # Local MCP read tools
 
-This loopback adapter is for fixture-backed testing. [Phase 0 design and approval proposal](../../delivery/architecture/mcp_phase_0.md) covers the remote requirements and open identity decisions. The local service has four reads and uses the same existing activity tables and history entitlement as the web channel. There is no schema migration.
+This loopback adapter is for fixture-backed testing. [Phase 0 design and approval proposal](../../delivery/analyse/mcp_phase_0.md) covers the remote requirements and open identity decisions. The local service has four reads and uses the same existing activity tables and history entitlement as the web channel. There is no schema migration.
 
 | Tool | Arguments and result |
 |---|---|

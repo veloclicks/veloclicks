@@ -13,4 +13,4 @@ Use a layered logical/deployment hybrid, not a strict C4 view. Read current arch
 - Use solid directed arrows for runtime dependencies; dashed outlines for proposed components. Route arrows to actual endpoints; avoid crossings where practical. Label non-obvious relationships. Size components to contents and importance; do not make small stores disproportionately wide.
 - Keep Strava and Anthropic below data. Distinguish S3 snapshots from primary PostgreSQL.
 - Use SVG with readable text, consistent spacing, restrained colors, legend, and explicit title/environment. Provide a rendered preview before finalizing revisions. Verify no clipping, overlaps, incorrect boundaries or misleading arrows. Do not expose secrets.
-- Reference: delivery/architecture/application_architecture.svg. It is a target design, not live infrastructure inventory. Confirm exact service allocation and hosting before claiming deployment verification.
+- Reference: delivery/design/architecture/application_architecture.svg. It is a target design, not live infrastructure inventory. Confirm exact service allocation and hosting before claiming deployment verification.

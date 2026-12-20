@@ -23,4 +23,4 @@ Target production architecture, 2026-12-12. See the [application-wide architectu
 | `sync_activities` | Queue the existing missing-only manual sync |
 | `get_sync_status` | Read account sync state and revision |
 
-The [local MCP adapter](../../docs/engineering/mcp-local.md) provides the four fixture-backed stored-data tools. The [OAuth and MCP review guide](../../docs/engineering/mcp-oauth-review.md) covers the delegated routes and hosted verification. [Phase 0](mcp_phase_0.md) records the original read-only transport design.
+The [local MCP adapter](../../../docs/engineering/mcp-local.md) provides the four fixture-backed stored-data tools. The [OAuth and MCP review guide](../../../docs/engineering/mcp-oauth-review.md) covers the delegated routes and hosted verification. [Phase 0](../../analyse/mcp_phase_0.md) records the original read-only transport design.

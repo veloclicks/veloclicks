@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """
 Test script to verify Anthropic SDK works in AWS Lambda.
-Run this via: cd zappa && zappa invoke dev 'scripts/test_lambda_insights.py' --raw
-
-Or use the shell wrapper: ./scripts/test_lambda_insights.sh
+Run from the repository root with ./delivery/test/test_lambda_insights.sh.
 """
 
 from app import create_app

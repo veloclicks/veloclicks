@@ -7,10 +7,10 @@
 ## Objective and authoritative inputs
 
 Complete the implementation of all four business scenarios and FR01–FR14 in:
-- [Functional specification](../delivery/functional_spec/activity_loading_functional_specification.md)
-- [Architecture principles](../delivery/architecture/principles.md)
-- [Application architecture](../delivery/architecture/application_architecture.md)
-- [Architecture decisions](../delivery/architecture/decisions.md)
+- [Functional specification](../delivery/design/functional_spec/activity_loading_functional_specification.md)
+- [Architecture principles](../delivery/design/architecture/principles.md)
+- [Application architecture](../delivery/design/architecture/application_architecture.md)
+- [Architecture decisions](../delivery/design/architecture/decisions.md)
 
 Read these documents and inspect the current repository before editing. Do not silently change agreed requirements. The owner has authorised implementation on main, but will perform production deployment separately.
 

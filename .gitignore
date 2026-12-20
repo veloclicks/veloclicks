@@ -7,6 +7,7 @@ __pycache__/
 *.so
 .Python
 build/
+!/delivery/build/
 develop-eggs/
 dist/
 downloads/
@@ -92,3 +93,14 @@ flask/app/output/
 output/
 analytics-fixtures.json
 /.smoke-account.json
+
+# Local TrainerRoad tooling and exports
+/docs/trainerroad-local-workout-index.md
+data/container.sqlite
+data/embedded_static.sqlite
+data/tr_workouts_metadata.jsonl
+data/trainerroad_poc.json
+scripts/export_tr_metadata.py
+scripts/synch_tr_data.sh
+scripts/search_tr_workouts.py
+data/tr_workouts_summary.csv

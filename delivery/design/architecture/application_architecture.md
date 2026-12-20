@@ -4,7 +4,7 @@
 
 ![Target production application architecture](application_architecture.svg)
 
-Diagram conventions: [application architecture skill](../../.agents/skills/application-architecture/SKILL.md). Dashed OAuth and read-only MCP additions reflect the approved design awaiting deployment review. The existing narrative below is retained for historical and implementation context. The [MCP delegation diagram](mcp_architecture.md) shows the later approved stream and sync routes.
+Diagram conventions: [application architecture skill](../../../.agents/skills/application-architecture/SKILL.md). Dashed OAuth and read-only MCP additions reflect the approved design awaiting deployment review. The existing narrative below is retained for historical and implementation context. The [MCP delegation diagram](mcp_architecture.md) shows the later approved stream and sync routes.
 
 
 Snapshot as of 2026-08-28. Reflects what's actually deployed, not aspirational config —
@@ -47,7 +47,7 @@ graph TB
 **Notes**
 - Auth and Coach are deployed together under one CloudFormation stack (`veloclicks-lambdas`, from `aws/lambdas/template.yaml`). Flask is deployed separately via Zappa, unrelated tooling.
 - Only the frontend's **login** call was cut over to the Auth Lambda. **Register** still goes through Flask, even though the Auth Lambda also implements `/api/register` — see the Register sequence below.
-- There is no "production" AWS environment — only `dev` exists (see [claude.md](../../claude.md)). The Vercel frontend and Postgres DB are the only genuinely production-facing pieces today.
+- There is no "production" AWS environment — only `dev` exists (see [claude.md](../../../claude.md)). The Vercel frontend and Postgres DB are the only genuinely production-facing pieces today.
 
 ## Component diagram (C4, level 3)
 
@@ -104,7 +104,7 @@ graph TB
 ```
 
 **Notes**
-- Auth Lambda runs locally via `sam local start-api` (real API Gateway event simulation, maintained by AWS) rather than Docker Compose — see [docs/cheat_sheet.md](cheat_sheet.md). Coach Lambda still runs under Docker Compose, using the Lambda base image's own Runtime Interface Emulator directly — a faithful simulation of the `boto3.invoke()` path Flask actually uses, so no separate tooling is needed there.
+- Auth Lambda runs locally via `sam local start-api` (real API Gateway event simulation, maintained by AWS) rather than Docker Compose — see [docs/cheat_sheet.md](../../../docs/cheat_sheet.md). Coach Lambda still runs under Docker Compose, using the Lambda base image's own Runtime Interface Emulator directly — a faithful simulation of the `boto3.invoke()` path Flask actually uses, so no separate tooling is needed there.
 - Coach Lambda has no DB access — it's a pure prompt-in/text-out function; the analytics data is assembled entirely by Flask before invocation.
 
 ## Endpoint Inventory
@@ -274,4 +274,4 @@ sequenceDiagram
 
 The standalone Activities API serves signed cursor pages and private per-user snapshots. Flask owns Strava OAuth, entitlement-aware detail access, and the durable sync queue. The browser starts snapshot and stored-page requests independently of the worker. A persisted revision signals that newly imported rows can be retrieved.
 
-The same Flask domain worker runs in a dedicated Docker container or an EventBridge-scheduled Zappa invocation. PostgreSQL serializes imports for each account and records successful UTC coverage. Snapshot publication uses a separate per-user lock and generation so it does not block activity persistence. The [rollout runbook](../../docs/progressive_activity_rollout.md) records storage permissions, scheduling, verification, and activation order.
+The same Flask domain worker runs in a dedicated Docker container or an EventBridge-scheduled Zappa invocation. PostgreSQL serializes imports for each account and records successful UTC coverage. Snapshot publication uses a separate per-user lock and generation so it does not block activity persistence. The [rollout runbook](../../../docs/progressive_activity_rollout.md) records storage permissions, scheduling, verification, and activation order.
