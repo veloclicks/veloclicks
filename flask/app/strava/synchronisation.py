@@ -11,7 +11,7 @@ from app.models import Activity, SyncHistory, User, db
 from app.models.activity_work import ActivitySyncJob
 from app.shared_activities.entitlement import FULL_HISTORY_START, activity_cutoff, previous_year
 from .coverage import missing_intervals
-from . import strava_client, utils
+from . import dispatch, strava_client, utils
 
 logger = logging.getLogger(__name__)
 ACTIVE = ("queued", "retry")
@@ -77,7 +77,7 @@ def historical_bounds(tier: str, window: tuple[int, int], now: datetime | None =
 
 
 def enqueue(user_id: int, kind: str = "automatic", window: tuple[int, int] | None = None,
-            *, locked_user: User | None = None, report_outcome: bool = False) -> dict:
+            *, report_outcome: bool = False, dispatch_work: bool = False) -> dict:
     """Claim one sync slot or return the currently active or blocked job."""
     def outcome(queued=False, effective_window=None):
         """Expose whether this caller claimed the slot without changing the REST contract."""
@@ -86,12 +86,15 @@ def enqueue(user_id: int, kind: str = "automatic", window: tuple[int, int] | Non
             state.update(queued=queued, effective_window=effective_window)
         return state
 
-    user = locked_user or _lock_user(user_id)
+    user = _lock_user(user_id)
     if not user:
         return outcome()
     job = db.session.get(ActivitySyncJob, user_id)
-    if job and (job.status in ACTIVE or job.status == "reconnect") and locked_user is None:
+    if job and (job.status in ACTIVE or job.status == "reconnect"):
+        due = job.next_attempt if job.status in ACTIVE else None
         db.session.commit()
+        if dispatch_work and due is not None:
+            dispatch.schedule_account(user_id, due)
         return outcome()
     if not (user.strava_access_token or user.strava_refresh_token):
         db.session.commit()
@@ -120,12 +123,15 @@ def enqueue(user_id: int, kind: str = "automatic", window: tuple[int, int] | Non
     _set_window(job, window_kind, start, end, now)
     if start >= end:
         _schedule_gap(user, job, now, end)
+    due = job.next_attempt if job.status in ACTIVE else None
     db.session.commit()
+    if dispatch_work and due is not None:
+        dispatch.schedule_account(user_id, due)
     return outcome(queued=start < end, effective_window=(start, end))
 
 
 def connect(user_id: int, exchange) -> dict:
-    """Exchange an OAuth code under the same lock as import, then queue recent work."""
+    """Save a Strava connection under the same account lock as import."""
     user = _lock_user(user_id)
     if not user:
         return {"success": False, "error": "user_not_found"}
@@ -134,7 +140,10 @@ def connect(user_id: int, exchange) -> dict:
         db.session.rollback()
         return {"success": False, "error": "token_exchange"}
     _save_credentials(user, token)
-    enqueue(user_id, locked_user=user)
+    job = db.session.get(ActivitySyncJob, user_id)
+    if job and job.status == "reconnect":
+        job.status, job.error = "idle", None
+    db.session.commit()
     return {"success": True, "activity_count": 0}
 
 
@@ -233,12 +242,15 @@ def _fail(job: ActivitySyncJob, error: strava_client.StravaFailure, now: datetim
     job.status = "failed" if job.attempts >= MAX_FAILURES else "retry"
 
 
-def process_one(client_id: str, client_secret: str) -> bool:
+def process_one(client_id: str, client_secret: str, *, user_id: int | None = None) -> bool:
     """Process one durable page and acknowledge it only after the DB commit."""
     now = _now()
-    candidates = db.session.query(ActivitySyncJob.user_id).filter(
+    due = db.session.query(ActivitySyncJob.user_id).filter(
         ActivitySyncJob.status.in_(ACTIVE), ActivitySyncJob.next_attempt <= now,
-    ).order_by(case((ActivitySyncJob.kind == "recent", 0), else_=1),
+    )
+    if user_id is not None:
+        due = due.filter(ActivitySyncJob.user_id == user_id)
+    candidates = due.order_by(case((ActivitySyncJob.kind == "recent", 0), else_=1),
                ActivitySyncJob.next_attempt, ActivitySyncJob.user_id).limit(16).all()
     for (user_id,) in candidates:
         user = _lock_user(user_id, skip_locked=True)

@@ -13,9 +13,6 @@
             "LOG_LEVEL": "INFO",
             "SKIP_CELERY": "true"
         },
-        "events": [
-            {"function": "app.strava.worker.tick", "expression": "rate(1 minute)"}
-        ],
         "keep_warm": false,
         "memory_size": 512,
         "timeout_seconds": 70,

@@ -160,7 +160,8 @@ def test_revoke_blocks_automatic_until_reconnect(app, monkeypatch):
     assert SyncHistory.query.count() == 0
     assert sync.connect(1, lambda: dict(access_token="again", refresh_token="again",
                                         expires_at=int(NOW.timestamp()) + 3600))["success"]
-    assert sync.status(1)["syncing"]
+    assert sync.status(1)["status"] == "idle"
+    assert client.post("/strava/sync", headers=_auth(), json={"kind": "automatic"}).json["syncing"]
 
 
 def test_snapshot_noop_invalidated_and_entitlement_safety(app, monkeypatch):
@@ -221,7 +222,7 @@ def test_strava_exclusive_boundaries(monkeypatch):
     assert activity_cutoff("FREE_TIER", datetime(2024, 2, 29)) == datetime(2023, 2, 28)
 
 
-def test_oauth_queues_recent_work_with_signed_owner_and_required_scope(app, monkeypatch):
+def test_oauth_saves_connection_with_signed_owner_and_required_scope(app, monkeypatch):
     """An OAuth callback needs signed owner state and the complete activity scope."""
     from urllib.parse import parse_qs, urlsplit
 
@@ -243,7 +244,7 @@ def test_oauth_queues_recent_work_with_signed_owner_and_required_scope(app, monk
     response = client.get("/strava/strava_auth/", query_string=query)
     assert "/activities?strava_connected=true" in response.location
     supplied.assert_called_once()
-    assert sync.status(1)["syncing"]
+    assert not sync.status(1)["syncing"]
 
 
 def test_admin_historical_repair_revisits_coverage_without_updating_rides(app, monkeypatch):
@@ -302,3 +303,75 @@ def test_admin_historical_window_validation_and_entitlement(app, monkeypatch):
     blocked = cli.invoke(args=args + ["--from", "2026-01-01", "--to", "2027-01-01"])
     assert blocked.exit_code == 0 and "Reconnect Strava" in blocked.output
     assert _job() is None
+
+def test_browser_dispatches_only_the_sign_in_request(app, monkeypatch):
+    from app.strava import dispatch
+
+    schedule = Mock()
+    monkeypatch.setattr(dispatch, "schedule_account", schedule)
+    client = app.test_client()
+    for path in ("/strava/synch/", "/strava/strava/all_activities/", "/strava/monthly_synch"):
+        assert client.get(path, headers=_auth()).status_code == 410
+    assert client.post("/strava/sync", headers=_auth(), json={"kind": "manual"}).status_code == 400
+    assert client.get("/strava/sync/status", headers=_auth()).status_code == 200
+    schedule.assert_not_called()
+    for _ in range(2):
+        result = client.post("/strava/sync", headers=_auth(), json={"kind": "automatic"})
+        assert result.status_code == 202 and result.json["syncing"]
+    assert [call.args[0] for call in schedule.call_args_list] == [1, 1]
+    assert all(call.args[1].replace(tzinfo=timezone.utc) == NOW for call in schedule.call_args_list)
+    assert ActivitySyncJob.query.count() == 1
+
+
+def test_one_off_worker_only_continues_the_requested_account(app, monkeypatch):
+    import app as package
+    from app.strava import dispatch, worker
+
+    monkeypatch.setattr(package, "application", app)
+    db.session.add(User(id=2, username="other", email="other@example.test",
+                        strava_access_token="other-access", token_expiry_epoch=int(NOW.timestamp()) + 3600))
+    db.session.commit()
+    sync.enqueue(1, "historical", (int(NOW.timestamp()) - 86400, int(NOW.timestamp())))
+    sync.enqueue(2)
+    fetch = Mock(side_effect=[strava_client.StravaFailure("rate_limit", 900), []])
+    monkeypatch.setattr(strava_client, "fetch_activity_page", fetch)
+    schedule = Mock()
+    monkeypatch.setattr(dispatch, "schedule_account", schedule)
+    worker.tick({"detail-type": "Scheduled Event"})
+    fetch.assert_not_called()
+    worker.tick({"sync_owner": 1})
+    assert fetch.call_args.args[0] == "test-access"
+    owner, due = schedule.call_args.args
+    assert owner == 1 and due.replace(tzinfo=timezone.utc) == NOW + timedelta(seconds=900)
+    schedule.reset_mock()
+    monkeypatch.setattr(sync, "_now", lambda: NOW + timedelta(seconds=900))
+    worker.tick({"sync_owner": 1})
+    assert _job().status == "complete"
+    assert db.session.get(ActivitySyncJob, 2).status == "queued"
+    assert fetch.call_count == 2
+    schedule.assert_not_called()
+
+
+def test_dispatch_uses_a_single_account_schedule(monkeypatch):
+    import json
+
+    import boto3
+    from botocore.exceptions import ClientError
+    from app.strava import dispatch
+
+    monkeypatch.setenv("ACTIVITY_SYNC_SCHEDULE_GROUP", "fixture")
+    monkeypatch.setenv("ACTIVITY_SYNC_FUNCTION_ARN", "fixture-function")
+    monkeypatch.setenv("ACTIVITY_SYNC_SCHEDULE_ROLE_ARN", "fixture-role")
+    scheduler = Mock()
+    monkeypatch.setattr(boto3, "client", Mock(return_value=scheduler))
+    due = datetime.now(timezone.utc) + timedelta(minutes=15)
+    dispatch.schedule_account(1, due)
+    request = scheduler.create_schedule.call_args.kwargs
+    assert request["GroupName"] == "fixture"
+    assert request["ActionAfterCompletion"] == "DELETE"
+    assert json.loads(request["Target"]["Input"]) == {"command": "app.strava.worker.tick", "sync_owner": 1}
+    run_at = datetime.fromisoformat(request["ScheduleExpression"][3:-1]).replace(tzinfo=timezone.utc)
+    assert due <= run_at <= due + timedelta(minutes=1)
+    scheduler.create_schedule.side_effect = ClientError({"Error": {"Code": "ConflictException"}}, "CreateSchedule")
+    dispatch.schedule_account(1, due)
+    assert scheduler.create_schedule.call_args.kwargs["Name"] == request["Name"]

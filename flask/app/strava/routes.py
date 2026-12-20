@@ -12,9 +12,9 @@ from urllib.parse import urlencode
 
 load_dotenv()
 from app.models import db, User, Activity, ActivityAnalytics
-from app.models.user import MembershipType
 from app.strava import service, strava_client, synchronisation
 from app.strava.delegated_auth import require_delegated_auth
+from app.strava.dispatch import DispatchUnavailable
 from app.shared_activities.delegation import MAX_DELEGATED_BYTES
 from app.shared_activities import snapshot
 from app.shared_activities.pagination import ActivityCursor, InvalidPage, date_window, limit_value
@@ -22,6 +22,11 @@ from app.shared_activities.pagination import ActivityCursor, InvalidPage, date_w
 strava_bp = Blueprint('strava', __name__, url_prefix='/strava')
 
 FRONTEND_URL = os.getenv('FRONTEND_URL')
+
+
+@strava_bp.errorhandler(DispatchUnavailable)
+def sync_dispatch_failed(error):
+    return jsonify(error="sync_dispatch_unavailable"), 503
 
 logging.basicConfig(
     level=logging.INFO,
@@ -86,23 +91,23 @@ def oauth_url():
     return jsonify(url=f"https://www.strava.com/oauth/authorize?{query}")
 
 
-@strava_bp.route('/synch/')
+@strava_bp.get("/synch/")
+@strava_bp.get("/strava/all_activities/")
+@strava_bp.get("/monthly_synch")
 @require_auth
-def strava_synch():
-    """Queue the same manual job for legacy callers."""
-    return jsonify(success=True, new_activities=0, message="Sync requested.",
-                   **synchronisation.enqueue(g.user_id, "manual")), 202
+def retired_sync():
+    return jsonify(error="Sync starts at sign-in or through MCP."), 410
 
 
 @strava_bp.post("/sync")
 @require_auth
 def start_sync():
-    """Request a manual or login sync without holding the browser connection."""
+    """Request a sync after a browser sign-in without holding the browser connection."""
     data = request.get_json(silent=True) or {}
-    kind = data.get("kind", "manual") if isinstance(data, dict) else None
-    if kind not in ("automatic", "manual"):
+    kind = data.get("kind") if isinstance(data, dict) else None
+    if kind != "automatic":
         return jsonify(error="Invalid sync kind"), 400
-    return jsonify(synchronisation.enqueue(g.user_id, kind)), 202
+    return jsonify(synchronisation.enqueue(g.user_id, kind, dispatch_work=True)), 202
 
 
 @strava_bp.get("/sync/status")
@@ -118,7 +123,7 @@ def delegated_start_sync():
     """Queue the existing missing-only manual sync for the grant owner."""
     if request.args or request.get_data():
         return jsonify(error="invalid_sync_request"), 400
-    state = synchronisation.enqueue(g.user_id, "manual", report_outcome=True)
+    state = synchronisation.enqueue(g.user_id, "manual", report_outcome=True, dispatch_work=True)
     outcome = "not_queued"
     if state["queued"]:
         outcome = "queued"
@@ -193,16 +198,6 @@ def strava_activities():
         last = activities[-1]
         next_cursor = signer.encode(end, last.start_date, last.id)
     return jsonify(activities=[activity.to_dict() for activity in activities], next_cursor=next_cursor)
-
-# -------------------------------------------------------------------------------------------
-#                         Bulk historical sync (hardcoded 2022–2024 window)
-# -------------------------------------------------------------------------------------------
-@strava_bp.route('/strava/all_activities/')
-@require_auth
-def get_all_activities():
-    bounds = (1640995200, 1735689600)
-    return jsonify(success=True, **synchronisation.enqueue(g.user_id, "historical", bounds)), 202
-
 
 # -------------------------------------------------------------------------------------------
 #                         Get activity by id
@@ -416,50 +411,3 @@ def calculate_activity_tss_endpoint(id):
     except Exception as e:
         logging.error(f"Error calculating TSS for activity {id}: {e}")
         return jsonify({'error': 'Failed to calculate TSS', 'message': str(e)}), 500
-
-
-# -------------------------------------------------------------------------------------------
-#                         Monthly sync (Premium only)
-# -------------------------------------------------------------------------------------------
-@strava_bp.route("/monthly_synch", methods=["GET"])
-@require_auth
-def monthly_synch():
-    user = User.query.get(g.user_id)
-    if not user:
-        return jsonify({"error": "User not found"}), 404
-
-    if user.membership_type != MembershipType.PREMIUM_TIER:
-        return jsonify({
-            "error": "Premium membership required",
-            "message": "This feature is only available to premium members. Please upgrade your membership to access historical activity sync.",
-        }), 403
-
-    year = request.args.get('year')
-    month = request.args.get('month')
-
-    if not year:
-        return jsonify({"error": "Year parameter is required"}), 400
-
-    try:
-        year = int(year)
-        if year < 2000 or year > datetime.now().year:
-            return jsonify({"error": f"Invalid year. Must be between 2000 and {datetime.now().year}"}), 400
-    except ValueError:
-        return jsonify({"error": "Year must be a valid integer"}), 400
-
-    month_int = None
-    if month:
-        try:
-            month_int = int(month)
-            if month_int < 1 or month_int > 12:
-                return jsonify({"error": "Month must be between 1 and 12"}), 400
-        except ValueError:
-            return jsonify({"error": "Month must be a valid integer"}), 400
-
-    start = datetime(year, month or 1, 1, tzinfo=timezone.utc)
-    if month and month < 12:
-        end = datetime(year, month + 1, 1, tzinfo=timezone.utc)
-    else:
-        end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-    job = synchronisation.enqueue(g.user_id, "historical", (int(start.timestamp()), int(end.timestamp())))
-    return jsonify(success=True, **job), 202

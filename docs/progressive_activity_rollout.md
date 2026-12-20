@@ -8,10 +8,10 @@ This runbook is for the owner-controlled rollout from main. The implementation c
 - `sync_history` tracks half-open UTC windows. The final page records and consolidates coverage, including successful empty windows. Automatic sync fetches the last 30 days. Manual sync uses the new, successful recent watermark with a calendar-year cap. Its first run uses 30 days. Historical work does not move this watermark. The legacy timestamp and existing rides do not initialise coverage.
 - The worker considers newest gaps first within entitlement. Historical windows span at most 365 days and a step makes one bounded Strava page request, with a token-refresh attempt when needed. Premium backfill works back to Unix epoch, with the lower parameter omitted at that boundary. Strava documents the filters as epoch timestamps. The worker compensates for exclusive `after` and checks the half-open window again before persistence. [Strava activity list API](https://developers.strava.com/docs/reference/#api-Activities-getLoggedInAthleteActivities)
 - Strava 429 responses honour a numeric `Retry-After` or wait 15 minutes. Other transient failures use bounded backoff. A job enters a terminal failure state after four unsuccessful attempts, and manual Sync can requeue it. Rejected refresh credentials block automatic work until a successful OAuth reconnect.
-- PostgreSQL triggers invalidate snapshot work in the same transaction as activity or tier changes. A separate advisory lock serializes publication for an owner without holding the dirty row during object I/O. The worker compares digests, publishes only changed or damaged objects, and leaves a newer dirty generation pending if data changed during publication. Basic expiry is checked on read and reevaluated by the worker. No older rides are deleted.
+- PostgreSQL triggers invalidate snapshot work in the same transaction as activity or tier changes. A separate advisory lock serializes publication for an owner without holding the dirty row during object I/O. The worker compares digests, publishes only changed or damaged objects, and leaves a newer dirty generation pending if data changed during publication. Basic expiry is checked on read and reevaluated when the account worker runs. No older rides are deleted.
 - Snapshots use a Docker volume locally and a private, encrypted S3 bucket in AWS. The Activities Lambda only reads its dedicated object prefix. The Zappa publisher role can read and replace objects in that prefix. The verified Veloclicks JWT selects the owner. A snapshot containing rows outside the Basic window requires a live tier check before those rows can be returned. A normal recent-only hit loads no SQLAlchemy or PostgreSQL driver. Access tokens still use the existing signing and expiry model. Strava revocation is handled separately and does not revoke a Veloclicks JWT.
 - The browser downloads the snapshot and stored pages independently of the sync job. A persisted revision makes the browser reconcile its stored pages immediately. It does not wait for snapshot publication. A status poll repairs lost browser notifications, and same-origin tabs receive a notification when sync is queued. The database lock is authoritative across tabs and domains.
-- The AWS worker is an EventBridge schedule on the existing Zappa stack with a bounded step count and a soft time budget. Docker uses the same worker in a dedicated container. No browser tab is required for work to continue. Monitor queue age, retry and reconnect states, activity-worker log errors, S3 errors, and the existing Activities API latency logs. The new logging never includes tokens or secret values. Set Zappa debug off so the framework does not log raw bearer headers.
+- The AWS worker uses one-time EventBridge Scheduler invocations on the existing Zappa Lambda. Browser sign-in and MCP sync requests queue account-specific work. Each invocation processes a bounded batch and schedules another invocation only for remaining pages, retries or a dirty snapshot. Docker uses the same worker in a dedicated container. No browser tab is required for work to continue. Monitor queue age, retry and reconnect states, activity-worker log errors, S3 errors, and the existing Activities API latency logs. The new logging never includes tokens or secret values. Set Zappa debug off so the framework does not log raw bearer headers.
 
 ## Local check
 
@@ -93,29 +93,9 @@ aws lambda get-function-configuration --profile vc_admin --region eu-west-2 \
      --query "Stacks[0].Outputs[?OutputKey=='ActivitySnapshotBucket'].OutputValue | [0]" --output text)
    ```
 
-3. Merge the worker schedule and bucket into the existing private Zappa settings. Retain the existing keys, role, SSM values and layers. Export the stack output from the preceding step and run this from the repo root.
+3. Deploy `aws/lambdas/template.activity-sync.yaml` with the existing Flask Lambda ARN and execution role name. Configure Zappa with the stack outputs `ActivitySyncScheduleGroup` and `ActivitySyncScheduleRoleArn` as `ACTIVITY_SYNC_SCHEDULE_GROUP` and `ACTIVITY_SYNC_SCHEDULE_ROLE_ARN`. Set `ACTIVITY_SYNC_FUNCTION_ARN` to the same Flask Lambda ARN. Retain the existing bucket, settings and roles. Remove the recurring `app.strava.worker.tick` entry from the private Zappa settings. Deploy Flask and verify sign-in and MCP sync before disabling the exact legacy EventBridge rule if it still exists.
 
    ```bash
-   export ACTIVITY_SNAPSHOT_BUCKET="$snapshot_bucket"
-   python3 - <<'PY'
-   import json
-   import os
-   from pathlib import Path
-
-   bucket = os.environ["ACTIVITY_SNAPSHOT_BUCKET"]
-   assert bucket and bucket != "None"
-   path = Path("zappa/zappa_settings.json")
-   settings = json.loads(path.read_text())
-   dev = settings["dev"]
-   dev["debug"] = False
-   dev.setdefault("environment_variables", {}).update(
-       ACTIVITY_SNAPSHOT_BUCKET=bucket, LOG_LEVEL="INFO"
-   )
-   function = "app.strava.worker.tick"
-   events = [event for event in dev.get("events", []) if event.get("function") != function]
-   dev["events"] = [*events, {"function": function, "expression": "rate(1 minute)"}]
-   path.write_text(json.dumps(settings, indent=2) + "\n")
-   PY
    (cd zappa && source .venv/bin/activate && AWS_PROFILE=zappa-deployer zappa update dev)
    curl -fsS https://ztbap26rs2.execute-api.eu-west-2.amazonaws.com/dev/health
    ```
@@ -175,11 +155,6 @@ aws lambda get-function-configuration --profile vc_admin --region eu-west-2 \
 
 ## Rollback
 
-Set `NEXT_PUBLIC_PROGRESSIVE_ACTIVITY_SYNC=0` and redeploy, or revert the production host activation commit and push. Both disable automatic sync and snapshot fetching while keeping the signed OAuth flow. Keep the new migration and the private bucket. Existing queued work can finish. To halt background work, identify the exact `app.strava.worker.tick` EventBridge rule from Zappa status, then disable only that rule:
-
-```bash
-aws events disable-rule --profile vc_admin --region eu-west-2 \
-  --name "${activity_worker_rule:?Set the verified activity worker rule name}"
-```
+Set `NEXT_PUBLIC_PROGRESSIVE_ACTIVITY_SYNC=0` and redeploy, or revert the production host activation commit and push. Both disable automatic sync and snapshot fetching while keeping the signed OAuth flow. Keep the new migration and the private bucket. Existing queued work can finish. Inspect the one-time schedule group for pending retries.
 
 For a full backend rollback, restore the previously retained Lambda packages and the matching Zappa slim archive, including the prior frontend if needed. Leave the additive migration in place until the owner decides whether to discard queue state. Old clients that use unsigned OAuth state cannot reconnect against the new backend. Roll back the two together if restoring that older client. The database downgrade is a local verification step and removes sync and snapshot work records.

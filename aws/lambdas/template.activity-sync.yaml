@@ -1,0 +1,55 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: One-off Veloclicks activity sync schedules
+Parameters:
+  FlaskFunctionArn:
+    Type: String
+  FlaskExecutionRoleName:
+    Type: String
+
+Resources:
+  SyncSchedules:
+    Type: AWS::Scheduler::ScheduleGroup
+  SchedulerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !GetAtt SyncSchedules.Arn
+      Policies:
+        - PolicyName: InvokeActivityWorker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Ref FlaskFunctionArn
+  FlaskSchedulePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: CreateVeloclicksActivitySyncSchedules
+      Roles: [!Ref FlaskExecutionRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: scheduler:CreateSchedule
+            Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${SyncSchedules}/sync-*'
+          - Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt SchedulerExecutionRole.Arn
+            Condition:
+              StringEquals:
+                iam:PassedToService: scheduler.amazonaws.com
+Outputs:
+  ActivitySyncScheduleGroup:
+    Value: !Ref SyncSchedules
+  ActivitySyncScheduleRoleArn:
+    Value: !GetAtt SchedulerExecutionRole.Arn

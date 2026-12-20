@@ -7,27 +7,47 @@ from flask import current_app
 from flask.cli import with_appcontext
 
 from app.models import db
-from . import snapshots, synchronisation
+from app.models.activity_work import ActivitySnapshotWork, ActivitySyncJob
+from app.shared_activities import snapshot
+
+from . import dispatch, snapshots, synchronisation
 
 
-def run_batch() -> None:
+def run_batch(*, user_id: int | None = None) -> None:
     """Drain a bounded number of steps within a scheduled invocation."""
     started = monotonic()
     for _ in range(8):
-        synced = synchronisation.process_one(current_app.config.get("STRAVA_CLIENT_ID"),
-                                               current_app.config.get("STRAVA_CLIENT_SECRET"))
+        synced = synchronisation.process_one(
+            current_app.config.get("STRAVA_CLIENT_ID"),
+            current_app.config.get("STRAVA_CLIENT_SECRET"),
+            user_id=user_id,
+        )
         # Give snapshots a chance even when history continuously has work.
-        published = snapshots.process_one() if monotonic() - started < 25 else False
+        published = snapshots.process_one(user_id=user_id) if monotonic() - started < 25 else False
         if not (synced or published) or monotonic() - started >= 25:
             break
 
 
 def tick(event=None, context=None) -> None:
-    """Run the scheduled Zappa entry point in an application context."""
+    """Continue an account’s queued work from a one-off Scheduler event."""
     from app import application
 
+    owner = (event or {}).get("sync_owner")
+    if type(owner) is not int or owner < 1:
+        return
     with application.app_context():
-        run_batch()
+        run_batch(user_id=owner)
+        db.session.remove()
+        sync = db.session.get(ActivitySyncJob, owner)
+        work = db.session.get(ActivitySnapshotWork, owner) if snapshot.storage_configured() else None
+        due = []
+        if sync and sync.status in synchronisation.ACTIVE:
+            due.append(sync.next_attempt)
+        if work and work.generation > work.published:
+            due.append(work.next_attempt)
+        db.session.rollback()
+        if due:
+            dispatch.schedule_account(owner, min(due))
 
 
 @click.command("activities-worker")

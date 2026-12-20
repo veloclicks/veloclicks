@@ -62,14 +62,15 @@ def _publish(work: ActivitySnapshotWork, *, force: bool = False) -> bool:
     return True
 
 
-def process_one() -> bool:
+def process_one(*, user_id: int | None = None) -> bool:
     """Publish one due snapshot, including reevaluation of rolling expiry."""
     if not snapshot.storage_configured():
         return False
     now = datetime.now(timezone.utc)
-    work = ActivitySnapshotWork.query.filter(
-        ActivitySnapshotWork.next_attempt <= now,
-    ).order_by(ActivitySnapshotWork.next_attempt).first()
+    due = ActivitySnapshotWork.query.filter(ActivitySnapshotWork.next_attempt <= now)
+    if user_id is not None:
+        due = due.filter_by(user_id=user_id)
+    work = due.order_by(ActivitySnapshotWork.next_attempt).first()
     return _publish(work) if work else False
 
 

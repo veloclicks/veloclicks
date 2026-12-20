@@ -30,7 +30,7 @@ export function ActivitySyncProvider({ children }) {
     return response.json();
   }, [authToken]);
 
-  const startSync = useCallback(async (kind = 'manual') => {
+  const startSync = useCallback(async () => {
     if (!enabled || pending.current) return;
     const operation = {};
     pending.current = operation;
@@ -42,7 +42,7 @@ export function ActivitySyncProvider({ children }) {
       const result = await request('', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind }),
+        body: JSON.stringify({ kind: 'automatic' }),
       });
       if (isCurrent()) {
         setState({ token: authToken, result });
@@ -63,6 +63,12 @@ export function ActivitySyncProvider({ children }) {
   useEffect(() => {
     setStarting(false);
     pending.current = null;
+    return () => { pending.current = null; };
+  }, [authToken, enabled]);
+
+  const syncInProgress = state?.token === authToken && Boolean(state.result?.syncing);
+
+  useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     let timer;
@@ -88,7 +94,7 @@ export function ActivitySyncProvider({ children }) {
           // Keep the last confirmed state until a later poll succeeds.
         }
       }
-      if (!controller.signal.aborted) timer = setTimeout(poll, result?.syncing ? 2000 : 5000);
+      if (!controller.signal.aborted && (result?.syncing ?? syncInProgress)) timer = setTimeout(poll, 2000);
     }
     poll();
     return () => {
@@ -96,21 +102,20 @@ export function ActivitySyncProvider({ children }) {
       clearTimeout(timer);
       channel.current?.close();
       channel.current = null;
-      pending.current = null;
     };
-  }, [authToken, enabled, request]);
+  }, [authToken, enabled, request, syncInProgress]);
 
   useEffect(() => {
     if (enabled && loginSerial > lastAutoLogin.current) {
       lastAutoLogin.current = loginSerial;
-      startSync('automatic');
+      startSync();
     }
   }, [enabled, loginSerial, startSync]);
 
   const status = enabled && state?.token === authToken ? state.result : null;
   return (
     <ActivitySyncContext.Provider value={{
-      enabled, status, starting: enabled && starting, startSync,
+      enabled, status, starting: enabled && starting,
     }}>
       {children}
     </ActivitySyncContext.Provider>

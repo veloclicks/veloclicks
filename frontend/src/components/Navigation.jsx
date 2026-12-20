@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { Activity, RefreshCw, User, LogOut, Brain } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -8,11 +8,10 @@ import { useActivitySync } from '../contexts/ActivitySyncContext';
 const Navigation = () => {
   const router = useRouter();
   const pathname = usePathname();
-  const [isSyncing, setIsSyncing] = useState(false);
   const { isAuthenticated, user, logout, isDemoMode } = useAuth();
   const sync = useActivitySync();
   const isProgressive = sync?.enabled;
-  const syncing = isProgressive ? sync.starting || sync.status?.syncing : isSyncing;
+  const syncing = isProgressive ? sync.starting || sync.status?.syncing : false;
   const reconnect = isProgressive && sync.status?.reconnect;
 
   // Check for auth token or demo mode on mount - redirect to login if neither found
@@ -67,56 +66,12 @@ const Navigation = () => {
                 Activities
               </button>
               
-              {!isDemoMode && (
-                <button
-                  className="px-3 py-2 rounded-lg text-sm font-medium transition-colors hover:opacity-80 flex items-center space-x-2"
-                  style={{ color: colors.mutedForeground }}
-                  disabled={Boolean(syncing || reconnect)}
-                  onClick={async () => {
-                    if (isProgressive) {
-                      const result = await sync.startSync();
-                      if (result?.syncing) router.push('/activities');
-                      return;
-                    }
-                    if (isSyncing) return; // Prevent multiple syncs
-
-                    setIsSyncing(true);
-                    try {
-                      const token = localStorage.getItem('authToken');
-                      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/strava/synch/`, {
-                        headers: {
-                          'Authorization': `Bearer ${token}`,
-                          'Content-Type': 'application/json',
-                        },
-                      });
-                      if (response.ok) {
-                        const data = await response.json();
-                        if (data.success && data.new_activities > 0) {
-                          // New activities were added, redirect with refresh flag
-                          router.push('/activities?refresh=true');
-                        } else {
-                          // No new activities, just go to activities page
-                          router.push('/activities');
-                        }
-
-                        // Show user feedback about sync result
-                        if (data.success) {
-                          alert(data.message);
-                        }
-                      } else {
-                        alert('Sync failed. Please try again.');
-                      }
-                    } catch (error) {
-                      console.error('Sync error:', error);
-                      alert('Sync failed. Please check your connection.');
-                    } finally {
-                      setIsSyncing(false);
-                    }
-                  }}
-                >
-                  <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-                  <span>{syncing ? 'Synchronising…' : 'Sync'}</span>
-                </button>
+              {syncing && (
+                <span role="status" className="px-3 py-2 text-sm flex items-center gap-2"
+                  style={{ color: colors.mutedForeground }}>
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  Synchronising…
+                </span>
               )}
 
               {reconnect && (

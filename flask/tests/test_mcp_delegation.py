@@ -157,7 +157,10 @@ def test_sync_reuses_manual_slot_and_imports_only_missing(delegation, monkeypatc
     from app.models import ActivityAnalytics, SyncHistory
     from app.models.activity_work import ActivitySyncJob
     from app.shared_activities.entitlement import activity_cutoff
-    from app.strava import synchronisation
+    from app.strava import dispatch, synchronisation
+
+    schedule = Mock()
+    monkeypatch.setattr(dispatch, "schedule_account", schedule)
 
     now = datetime.now(timezone.utc).replace(microsecond=0)
     monkeypatch.setattr(synchronisation, "_now", lambda: now)
@@ -189,6 +192,7 @@ def test_sync_reuses_manual_slot_and_imports_only_missing(delegation, monkeypatc
     queued = call(delegation, SYNC, method="POST")
     assert queued.status_code == 202 and queued.json["queued"]
     assert queued.json["outcome"] == "queued"
+    assert schedule.call_args.args[0] == 1
     assert call(delegation, SYNC, method="POST").json["outcome"] == "already_active"
     fetch.assert_not_called()
     assert db.session.get(ActivitySyncJob, 2) is None
