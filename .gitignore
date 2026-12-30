@@ -104,3 +104,12 @@ scripts/export_tr_metadata.py
 scripts/synch_tr_data.sh
 scripts/search_tr_workouts.py
 data/tr_workouts_summary.csv
+
+/data/tr_investigation_report.md
+data/embedded_static.sqlite-shm
+data/embedded_static.sqlite-wal
+
+/data/tr_workout_taxonomy_report.md
+/data/tr_taxonomy_local/
+
+/data/tr_numerical_analysis_report.md
