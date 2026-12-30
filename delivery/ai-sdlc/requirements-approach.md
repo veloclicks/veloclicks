@@ -1,0 +1,366 @@
+# AI-Assisted Software Delivery Lifecycle
+## Requirements definition approach
+
+### 1. Purpose
+
+Establish a consistent, lightweight approach to requirements definition for AI-assisted delivery. Compare a use-case-driven approach based on Alistair Cockburn with a common Agile epic–feature–story approach. Select one coherent requirements model, avoiding duplicate specifications while supporting incremental delivery.
+
+### 2. Comparison
+
+| Purpose | Use-case-driven | Agile |
+|---|---|---|
+| Define high-level scope | Hierarchical requirements inventory | Epics |
+| Identify functional scope | Use case inventory | Features |
+| Specify behaviour | Detailed use cases | User stories and acceptance criteria |
+| Specify domain logic | Business rules | Business rules |
+| Specify quality and constraints | Non-functional requirements (NFRs) | NFRs |
+| Define implementation approach | Technical design | Technical design |
+| Verify requirements | Test specification | Test specification |
+| Decompose implementation | Tasks | Tasks |
+
+These are broad equivalents, not one-to-one mappings. The high-level requirements inventory is our proposed extension to Cockburn's approach. Agile does not mandate this particular epic–feature–story hierarchy.
+
+### 3. Artefact definitions
+
+#### Use-case-driven
+
+| Artefact | Purpose |
+|---|---|
+| High-level requirements inventory | Recursively decomposable catalogue of what the product must provide. |
+| Use case inventory | ID, linked requirements, actor, goal and brief description of each use case. |
+| Detailed use case | Preconditions, trigger, main success scenario, alternative and exception flows, postconditions and references to applicable rules and NFRs. |
+| Business rules | Policies, validation, decisions and detailed calculations governing functional behaviour. |
+| NFRs | Quality attributes and constraints. |
+
+The inventory and detailed use cases are successive levels of elaboration of the same use cases. There is no separate mandatory functional requirement or functional specification artefact.
+
+#### Agile
+
+| Artefact | Purpose |
+|---|---|
+| Epic | Significant product objective or area of work. |
+| Feature | Distinct area of functionality contributing to an epic. |
+| User story | User need and intended value. |
+| Acceptance criteria | Conditions for accepting a story, including normal and exceptional behaviour. |
+| Business rules | Policies, validation, decisions and detailed calculations. |
+| NFRs | Quality attributes and constraints. |
+
+Rules and NFRs may be embedded in stories or referenced. Shared or complex rules should be recorded once.
+
+#### Common artefacts
+
+| Artefact | Purpose |
+|---|---|
+| Technical design | Architecture, components, interfaces, data models, infrastructure and implementation decisions. |
+| Architecture decision record | Significant decisions, alternatives and rationale. |
+| Test specification | Test cases, preconditions, inputs, expected results and traceability. |
+| Requirements traceability matrix | Links requirements and behavioural specifications to tests and implementation; may be generated from IDs rather than maintained separately. |
+| Implementation tasks | Small, testable units of work. |
+| Source code | Implementation of agreed behaviour and design. |
+| Automated test code | Executable verification. |
+| Test results | Pass/fail outcomes and supporting evidence. |
+
+**Functional Design is not a standalone artefact.** It is the collective specification of functionality captured in one or more artefacts: use cases and business rules in the use-case-driven approach; user stories, acceptance criteria and business rules in Agile. NFRs complement this specification. Technical Design defines how the functionality and NFRs are realised.
+
+### 4. Example 1 — Authentication
+
+#### 4.1 Use-case-driven
+
+**High-level requirements inventory**
+
+| ID | Requirement |
+|---|---|
+| REQ-001 | Identity and access management |
+| REQ-001.1 | User registration |
+| REQ-001.2 | User authentication |
+| REQ-001.3 | Account recovery |
+| REQ-001.4 | Multi-factor authentication |
+
+**Use case inventory**
+
+| ID | Requirement | Actor | Use case | Brief description |
+|---|---|---|---|---|
+| UC-001 | REQ-001.1 | Visitor | Register account | Create an account. |
+| UC-002 | REQ-001.2 | User | Log in | Authenticate an existing user. |
+| UC-003 | REQ-001.3 | User | Reset password | Recover account access. |
+| UC-004 | REQ-001.4 | User | Verify identity | Authenticate using a second factor. |
+
+**Detailed use case UC-003 — Reset password**
+
+Actor: Registered user. Trigger: Forgotten password. Precondition: Recovery service available.
+
+Main success scenario:
+
+1. User requests a reset.
+2. System requests an email address.
+3. User submits the address.
+4. System generates and sends a reset link and displays a generic confirmation.
+5. User follows the link and enters a new password.
+6. System validates the token and password against BR-001–003.
+7. System updates the password and invalidates the token.
+8. System confirms completion.
+
+Alternative flows: 4a unregistered address — display the same confirmation (BR-004); 4b delivery failure — record securely and follow agreed recovery procedure; 6a expired token — reject and offer a new request; 6b used token — reject; 6c invalid password — display policy and request replacement.
+
+Postconditions: New password effective; old password invalid; token cannot be reused. Applicable NFRs: NFR-001–006.
+
+#### 4.2 Agile
+
+**Epic EP-001 — Identity and access management:** Enable secure registration, authentication and recovery.
+
+| Feature ID | Feature |
+|---|---|
+| FEAT-001 | User registration |
+| FEAT-002 | User authentication |
+| FEAT-003 | Account recovery |
+| FEAT-004 | Multi-factor authentication |
+
+**User stories for FEAT-003**
+
+| ID | User story |
+|---|---|
+| US-001 | As a user, I want to request a password reset so I can recover access. |
+| US-002 | As a user, I want to receive a secure reset link so I can verify control of my email. |
+| US-003 | As a user, I want to set a new password so I can regain access. |
+| US-004 | As a user, I want a replacement link if my existing link has expired. |
+
+**Acceptance criteria**
+
+- US-001: Registered addresses initiate recovery; registered and unregistered addresses receive identical confirmation (BR-004).
+- US-002: Link expires according to BR-001, is single-use according to BR-002, and delivery failures are handled securely.
+- US-003: Password satisfies BR-003; invalid, expired or used tokens are rejected; successful reset invalidates old password and token.
+- US-004: Expired link is rejected and user can initiate another request.
+
+Applicable NFRs: NFR-001–006.
+
+#### 4.3 Common business rules
+
+| ID | Rule |
+|---|---|
+| BR-001 | Reset tokens expire after 30 minutes. |
+| BR-002 | Reset tokens may be used once. |
+| BR-003 | Passwords contain at least 15 characters. |
+| BR-004 | Reset responses must not disclose whether an account exists. |
+
+#### 4.4 Common NFRs
+
+| ID | Category | Requirement |
+|---|---|---|
+| NFR-001 | Security | Encrypt authentication traffic in transit. |
+| NFR-002 | Security | Passwords must not be stored in plaintext or recoverable form. |
+| NFR-003 | Security | Passwords and reset tokens must not appear in logs. |
+| NFR-004 | Security | Protect authentication endpoints against excessive request rates. |
+| NFR-005 | Performance | Login completes within 500 ms at the 95th percentile under agreed load. |
+| NFR-006 | Availability | Authentication achieves 99.9% monthly availability. |
+
+#### 4.5 Common technical design
+
+Illustrative decisions: TLS, Argon2id password hashing, storage of reset token digests rather than plaintext, and rate limiting. Passwords should be hashed rather than reversibly encrypted. A mandated algorithm is a technical constraint; otherwise its selection is a design decision.
+
+### 5. Example 2 — AI Coach and cardiac decoupling
+
+#### 5.1 Use-case-driven
+
+**High-level requirements inventory**
+
+| ID | Requirement |
+|---|---|
+| REQ-002 | AI Coach |
+| REQ-002.1 | Workout analysis |
+| REQ-002.1.1 | Fatigue analysis |
+| REQ-002.1.2 | Interval analysis |
+| REQ-002.1.3 | Progress tracking |
+| REQ-002.2 | Training planning |
+| REQ-002.2.1 | Rider assessment |
+| REQ-002.2.2 | Plan generation |
+| REQ-002.2.3 | Plan adaptation |
+| REQ-002.3 | Real-time coaching |
+
+**Use case inventory**
+
+| ID | Requirement | Actor | Use case | Brief description |
+|---|---|---|---|---|
+| UC-005 | REQ-002.1.1 | Rider | Assess workout fatigue | Assess fatigue during a completed activity. |
+| UC-006 | REQ-002.1.2 | Rider | Review intervals | Assess interval execution. |
+| UC-007 | REQ-002.1.3 | Rider | Review progress | Assess performance changes. |
+| UC-008 | REQ-002.2.1 | Rider | Assess capabilities | Identify strengths and weaknesses. |
+| UC-009 | REQ-002.2.2 | Rider | Create training plan | Generate a personalised plan. |
+| UC-010 | REQ-002.2.3 | Rider | Adapt training plan | Adjust training to progress and constraints. |
+| UC-011 | REQ-002.3 | Rider | Receive live coaching | Receive guidance during an activity. |
+
+**Detailed use case UC-005 — Assess workout fatigue**
+
+Actor: Rider. Trigger: Requests fatigue analysis. Precondition: Completed activity available.
+
+Main success scenario:
+
+1. Rider selects a completed activity.
+2. System retrieves the activity and associated streams.
+3. System checks eligibility against BR-005.
+4. System calculates cardiac decoupling according to BR-007.
+5. System presents the result and interpretation.
+
+Alternative flows: 3a missing HR; 3b missing power; 3c insufficient duration; 3d insufficient data quality. In each case explain the limitation and do not report an unavailable result as zero (BR-006).
+
+Postcondition: Rider receives an assessment or explanation of unavailability. Applicable NFRs: NFR-007–010.
+
+#### 5.2 Agile
+
+**Epic EP-002 — AI Coach:** Improve rider performance through personalised coaching.
+
+| ID | Feature |
+|---|---|
+| FEAT-005 | Workout analysis |
+| FEAT-006 | Training planning |
+| FEAT-007 | Real-time coaching |
+
+**User stories for FEAT-005**
+
+| ID | User story |
+|---|---|
+| US-005 | As a rider, I want to select a completed workout for analysis. |
+| US-006 | As a rider, I want to understand my aerobic fatigue during a workout. |
+| US-007 | As a rider, I want to understand how well I executed my intervals. |
+| US-008 | As a rider, I want to understand how my performance changes over time. |
+
+**Acceptance criteria for US-006**
+
+- Given an eligible activity (BR-005), calculate cardiac decoupling according to BR-007.
+- Given missing HR or power, insufficient duration or inadequate data quality, explain why the result is unavailable (BR-006).
+- Given a valid result, present the percentage and appropriate interpretation.
+
+Applicable NFRs: NFR-007–010.
+
+#### 5.3 Common business rules
+
+| ID | Rule |
+|---|---|
+| BR-005 | Report decoupling only for activities satisfying agreed eligibility criteria. |
+| BR-006 | Never represent an unavailable calculation as zero. |
+| BR-007 | Calculate cardiac decoupling according to the detailed rule below. |
+
+**BR-007 — Cardiac decoupling calculation**
+
+Purpose: Quantify the change in the relationship between power and heart rate.
+
+Inputs: timestamped power and HR streams, activity duration.
+
+1. Exclude the first 15 minutes.
+2. Exclude stationary periods and invalid samples.
+3. Divide remaining eligible duration into two equal halves.
+4. Calculate time-weighted average power and HR for each half.
+5. Calculate efficiency factor EF = average power / average HR.
+6. Calculate decoupling (%) = 100 × (EF1 − EF2) / EF1.
+
+| Metric | First half | Second half |
+|---|---:|---:|
+| Average power | 170 W | 170 W |
+| Average HR | 130 bpm | 140 bpm |
+| EF | 1.307692 | 1.214286 |
+
+Expected result: **7.14%** (rounding only at output).
+
+Before implementation, agree minimum duration, missing-data handling, zero-power treatment, stream alignment, denominator validity, rounding and interpretation thresholds.
+
+This is a detailed business/calculation rule, referenced by UC-005 or US-006. No separate Functional Specification artefact is necessary. It specifies the calculation independently of programming language or storage.
+
+#### 5.4 Common NFRs
+
+| ID | Category | Requirement |
+|---|---|---|
+| NFR-007 | Operational cost | No additional scheduled database queries without approval. |
+| NFR-008 | Operational cost | Operate within agreed computational cost budget. |
+| NFR-009 | Performance | Complete analysis within agreed response-time threshold. |
+| NFR-010 | Reliability | Identical input and configuration produce reproducible numerical results. |
+
+#### 5.5 Common technical design
+
+Illustrative decisions: deterministic Python calculation, reuse existing streams, persist metrics in session analysis, provide numerical results to the AI coach for interpretation rather than delegating calculation to the language model.
+
+### 6. Classification of requirements
+
+Classification depends on purpose, not length or complexity.
+
+| Example | Classification | Artefact |
+|---|---|---|
+| Reset password | Functional behaviour | Use case or story |
+| Minimum password length | Domain/security policy | Business rule |
+| Reject invalid password | Functional behaviour | Alternative flow or acceptance criteria |
+| Reset token expiry | Policy | Business rule |
+| Calculate cardiac decoupling | Functional behaviour | Use case step or acceptance criteria |
+| Exact decoupling formula | Detailed calculation rule | Business rule |
+| No recoverable passwords | Security | NFR |
+| 500 ms response | Performance | NFR |
+| 99.9% availability | Availability | NFR |
+| No unapproved scheduled queries | Operational constraint | NFR |
+| Select Argon2id or Python | Implementation decision | Technical design |
+
+Business rules can be simple statements or detailed mathematical, tabular or algorithmic specifications. Complex rules can be referenced from use cases or stories. NFR categories include security, performance, availability, reliability, scalability, maintainability, usability, recoverability and operational cost. Security-related behaviour can also be functional; classify by purpose and record once. Technical design is not functional design.
+
+### 7. Testing and AI agents
+
+#### 7.1 Sources of test cases
+
+| Test type | Use-case-driven source | Agile source |
+|---|---|---|
+| Functional | Main success scenarios | Acceptance criteria |
+| Exception handling | Alternative flows | Acceptance criteria |
+| Boundary and validation | Business rules | Business rules |
+| Calculation accuracy | Business rules | Business rules |
+| Security, performance, availability | NFRs | NFRs |
+| Component and integration | Technical design | Technical design |
+
+#### 7.2 Example test specification
+
+| ID | Use-case source | Agile source | Test input/scenario | Expected result |
+|---|---|---|---|---|
+| TC-001 | UC-003 main flow | US-003 criteria | Valid reset token and valid password | Password updated; old password and token invalid |
+| TC-002 | BR-003, UC-003 6c | BR-003, US-003 | 14-character password | Rejected |
+| TC-003 | BR-003, UC-003 step 6 | BR-003, US-003 | 15-character otherwise valid password | Accepted |
+| TC-004 | NFR-002 | NFR-002 | Inspect stored test credentials and storage design | Approved one-way hashing; no recoverable passwords |
+| TC-005 | UC-005 3a | US-006 criteria | Missing HR stream | Calculation unavailable, not zero |
+| TC-006 | BR-007 | BR-007 | Eligible halves: 170 W each, HR 130 and 140 bpm | 7.14% to two decimal places |
+| TC-007 | NFR-007 | NFR-007 | Compare scheduled jobs and observed query activity against baseline | No unapproved additional scheduled queries |
+
+These examples are not a complete test suite. Each test should specify preconditions, fixtures, steps, expected results and source IDs. NFR tests require agreed measurement conditions and thresholds.
+
+#### 7.3 Test agent inputs and outputs
+
+The test design agent consumes approved use cases or stories and acceptance criteria, referenced business rules, applicable NFRs, and technical design for component/integration tests. It also needs suitable test data, environment constraints and independently derived expected results.
+
+It produces a test specification, test data/fixtures and requirements coverage matrix. Automated test code is then implemented and executed, producing test results and evidence.
+
+Derive and approve functional test specifications before implementation. Technical tests may be elaborated after technical design. Do not derive expected results solely from generated implementation code. An independent assurance agent reviews coverage, boundary cases, expected results, NFR compliance and evidence. Unresolved requirements or missing test oracles must be flagged rather than invented.
+
+### 8. Assessment and recommendation
+
+| Consideration | Use-case-driven | Agile |
+|---|---|---|
+| End-to-end behaviour | Cohesive scenarios | May span several stories |
+| Exceptions | Structured alternative flows | Stories and acceptance criteria |
+| Complex logic | Referenced business rules | Referenced rules or criteria |
+| Incremental delivery | Slice use cases into tasks | Backlog decomposition |
+| Traceability | Explicit IDs and links | Explicit IDs and links |
+| AI implementation context | Cohesive behavioural specification | May require assembling stories |
+
+Both approaches can support complete specifications and iterative delivery. Prefer the use-case-driven approach for this AI-SDLC, extended with a hierarchical high-level requirements inventory.
+
+The requirements artefacts are:
+
+1. High-level requirements inventory.
+2. Use case inventory.
+3. Detailed use cases.
+4. Business rules (including detailed calculations).
+5. Non-functional requirements.
+
+Elaborate scope broadly upfront, then progressively specify selected functionality. Agree behaviour, rules, constraints, technical design and test expectations before implementation. Deliver small increments and independently verify them against the approved specification. Maintain traceability in Git without duplicating requirements.
+
+AI reduces implementation time but does not eliminate the need for domain decisions, approval or verification. Cohesive use cases help agents understand end-to-end behaviour and exceptions. This is iterative delivery, not waterfall.
+
+### 9. Reference and methodological notes
+
+Alistair Cockburn, *Writing Effective Use Cases*, Addison-Wesley, 2001; particularly the requirements hub-and-spoke discussion and section 17.5, Use Cases to Test Cases.
+
+This is an adaptation, not a strict reproduction of Cockburn's methodology. The high-level requirements inventory, explicit AI test-agent workflow, test-first approval and traceability matrix are proposed AI-SDLC additions. The Agile comparison is a common decomposition pattern, not a mandated Scrum artefact hierarchy.
+
+All example policies, calculations, thresholds and technical decisions are illustrative and require approval before implementation. This paper defines a delivery approach; it does not authorise product changes.
