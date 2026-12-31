@@ -7,7 +7,7 @@
 | Requirements | Refers to functional and non-functional requirements |
 | Non-Functional Requirements | Refers to technical requirements including performance, availability, maintainability, resilience, operability, security, data retention, RTO (Recovery Time Objective) and RPO (Recovery Point Objective) |
 | Specification | Refers to both the Functional and Technical Specification required to speficy the system prior to the start of build |
-| Functional Specification | The complete functional specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests|
+| Functional Specification | The complete functional specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests. This may be a collection of more than one artefact|
 | Technical Specification | The complete technical specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests in a manner approved by a human. This is a design-output and does not include the code itself |
 | Testing | Refers to all types of testing inclunding unit, functional, integration, performance, security, user-acceptance, operations |
 | Functional Testing | Refers to that part of Testing that checks that the code developed meets the Functional Specification. It excludes integration testing against external systems which will be mocked |
@@ -15,9 +15,12 @@
 | Technical Testing | Refers to that component of Testing that checks that the code developed meets the Non-Functional requirements including performance, operability, security. Techincal Testing is executed against non-functional requirements |
 | Analyse-Phase (Analyse) | Refers to the phase of capturing scope and high level requirements |
 | Design-Phase (Design) | Refers to the phase by the end of which the Functional Specification and Technical Specification is complete |
+| Functional Design | Refers to the method within the Design-Phase by which the Functional Specification is completed |
+| Technical Design | Refers to the method within the Design-Phase by which the Technical Specification is completed |
 | Build-Phase (Build) | Refers to the phase of developing, unit-testing and functional-testing code |
 | Test-Phase (Test) | Refers to Testing excluding unit-testing and functional-testing |
 | Build-Agent | An agent that is respoobsible for all coding (front end, back end, database, integration etc) and unit-testing |
+| Functional-Test-Agent | An agent that is respoobsible for all functional-testing within the Build-Phase |
 
 ### Purpose
 
