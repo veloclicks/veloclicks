@@ -1,13 +1,47 @@
-# AI-Assisted Software Delivery Lifecycle
-## Requirements definition approach
+# AI-Assisted Software Delivery Lifecycle Methodology
 
-### 1. Purpose
 
-Establish a consistent, lightweight approach to requirements definition for AI-assisted delivery. Compare a use-case-driven approach based on Alistair Cockburn with a common Agile epic–feature–story approach. Select one coherent requirements model, avoiding duplicate specifications while supporting incremental delivery.
+### Definitions
+| Term | Description |
+|---|---|
+| Requirements | Refers to functional and non-functional requirements |
+| Non-Functional Requirements | Refers to technical requirements including performance, availability, maintainability, resilience, operability, security, data retention, RTO (Recovery Time Objective) and RPO (Recovery Point Objective) |
+| Specification | Refers to both the Functional and Technical Specification required to speficy the system prior to the start of build |
+| Functional Specification | The complete functional specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests|
+| Technical Specification | The complete technical specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests in a manner approved by a human. This is a design-output and does not include the code itself |
+| Testing | Refers to all types of testing inclunding unit, functional, integration, performance, security, user-acceptance, operations |
+| Functional Testing | Refers to that part of Testing that checks that the code developed meets the Functional Specification. It excludes integration testing against external systems which will be mocked |
+| Integration Testing | Refers to that component of Testing that checks that the code developed meets the Functional Specification but also against external systems (these may also be test systems but will not be mocked) |
+| Technical Testing | Refers to that component of Testing that checks that the code developed meets the Non-Functional requirements including performance, operability, security. Techincal Testing is executed against non-functional requirements |
+| Analyse-Phase (Analyse) | Refers to the phase of capturing scope and high level requirements |
+| Design-Phase (Design) | Refers to the phase by the end of which the Functional Specification and Technical Specification is complete |
+| Build-Phase (Build) | Refers to the phase of developing, unit-testing and functional-testing code |
+| Test-Phase (Test) | Refers to Testing excluding unit-testing and functional-testing |
+| Build-Agent | An agent that is respoobsible for all coding (front end, back end, database, integration etc) and unit-testing |
 
-### 2. Comparison
+### Purpose
 
-| Purpose | Use-case-driven | Agile |
+Establish a consistent, lightweight and robust approach to software development for AI-assisted delivery. This includes a comparison of two means of defining the Functional Specification and selecting one such that the Methodology Requirements (below) are met: 1) A use-case-driven approach based on Alistair Cockburn (some deviations allowed and indicated) 2) A common Agile epic–feature–story approach
+
+### Methodology Scope
+The methodology covers the Analyse-Phase, Design-Phase and Build-Phase only
+
+### Methodology Requirements
+The methodology must meet the following requirements
+- Be designed to support a delivery model whereby an agent does all Build
+- The Specification MUST be sufficient to document the full behaviour (functional and non-functional) of the system and support the generation of unit-test and functional-test scripts
+- The Specification MUST be signed off by a human, Build cannot proceed until this requirement has been met
+- All code must be developed to meet the Specification and no-more
+- Tests are required to validate that the code developed meets the Functional Specification - this also means that the Functional Specifiation must be complete and clear-enough for tests to be designed and developed
+- The code developed must be verifiable as meeting the Specification by a human and an agent with clear traceability 
+- The functional and non-functional
+- Code developed must not deliver more functionality than is in the rewquirements
+- Functional and Non-Functional requirements must be signed off by a human
+- 
+
+### Comparison of Functional Specification methods
+
+| Purpose | Use-case-driven (Cockburn) | Agile |
 |---|---|---|
 | Define high-level scope | Hierarchical requirements inventory | Epics |
 | Identify functional scope | Use case inventory | Features |
@@ -20,9 +54,9 @@ Establish a consistent, lightweight approach to requirements definition for AI-a
 
 These are broad equivalents, not one-to-one mappings. The high-level requirements inventory is our proposed extension to Cockburn's approach. Agile does not mandate this particular epic–feature–story hierarchy.
 
-### 3. Artefact definitions
+#### Artefact definitions
 
-#### Use-case-driven
+##### Use-case-driven
 
 | Artefact | Purpose |
 |---|---|
@@ -34,7 +68,7 @@ These are broad equivalents, not one-to-one mappings. The high-level requirement
 
 The inventory and detailed use cases are successive levels of elaboration of the same use cases. There is no separate mandatory functional requirement or functional specification artefact.
 
-#### Agile
+##### Agile
 
 | Artefact | Purpose |
 |---|---|
@@ -47,7 +81,7 @@ The inventory and detailed use cases are successive levels of elaboration of the
 
 Rules and NFRs may be embedded in stories or referenced. Shared or complex rules should be recorded once.
 
-#### Common artefacts
+##### Common artefacts
 
 | Artefact | Purpose |
 |---|---|
@@ -62,9 +96,9 @@ Rules and NFRs may be embedded in stories or referenced. Shared or complex rules
 
 **Functional Design is not a standalone artefact.** It is the collective specification of functionality captured in one or more artefacts: use cases and business rules in the use-case-driven approach; user stories, acceptance criteria and business rules in Agile. NFRs complement this specification. Technical Design defines how the functionality and NFRs are realised.
 
-### 4. Example 1 — Authentication
+#### Feature Specification Example 1 — Authentication
 
-#### 4.1 Use-case-driven
+#### Use-case-driven
 
 **High-level requirements inventory**
 
