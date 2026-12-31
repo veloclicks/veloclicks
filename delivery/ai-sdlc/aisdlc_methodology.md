@@ -8,7 +8,7 @@
 | Non-Functional Requirements | Refers to technical requirements including performance, availability, maintainability, resilience, operability, security, data retention, RTO (Recovery Time Objective) and RPO (Recovery Point Objective) |
 | Specification | Refers to both the Functional and Technical Specification required to speficy the system prior to the start of build |
 | Functional Specification | The complete functional specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests. This may be a collection of more than one artefact|
-| Technical Specification | The complete technical specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests in a manner approved by a human. This is a design-output and does not include the code itself |
+| Technical Specification | The complete technical specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests in a manner approved by a human. This is a design-output and does not include the code itself. It may be a collection of more than one artefact |
 | Testing | Refers to all types of testing inclunding unit, functional, integration, performance, security, user-acceptance, operations |
 | Functional Testing | Refers to that part of Testing that checks that the code developed meets the Functional Specification. It excludes integration testing against external systems which will be mocked |
 | Integration Testing | Refers to that component of Testing that checks that the code developed meets the Functional Specification but also against external systems (these may also be test systems but will not be mocked) |
@@ -97,7 +97,7 @@ Rules and NFRs may be embedded in stories or referenced. Shared or complex rules
 | Automated test code | Executable verification. |
 | Test results | Pass/fail outcomes and supporting evidence. |
 
-**Functional Design is not a standalone artefact.** It is the collective specification of functionality captured in one or more artefacts: use cases and business rules in the use-case-driven approach; user stories, acceptance criteria and business rules in Agile. NFRs complement this specification. Technical Design defines how the functionality and NFRs are realised.
+**The Functional Specification is not necessarily a standalone artefact.** It is the collective specification of functionality captured in one or more artefacts: use cases and business rules in the use-case-driven approach; user stories, acceptance criteria and business rules in Agile. Functional Design is the activity by which this specification is completed. NFRs complement this specification. Technical Design defines how the functionality and NFRs are realised.
 
 #### Feature Specification Example 1 — Authentication
 
