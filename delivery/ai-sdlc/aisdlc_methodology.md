@@ -4,10 +4,10 @@
 ### Definitions
 | Term | Description |
 |---|---|
-| Requirements | Refers to functional and non-functional requirements |
-| Non-Functional Requirements | Refers to technical requirements including performance, availability, maintainability, resilience, operability, security, data retention, RTO (Recovery Time Objective) and RPO (Recovery Point Objective) |
-| Specification | Refers to both the Functional and Technical Specification required to speficy the system prior to the start of build |
-| Functional Specification | The complete functional specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests. This may be a collection of more than one artefact|
+| Requirements | Refers to high-level functional and non-functional requirements captured during Analyse |
+| Non-Functional Requirements | Quality attributes, operating characteristics and constraints, including technical requirements, volumetrics, security, usability, accessibility and runtime costs. See Non-Functional Requirements below |
+| Specification | Refers to the Functional and Technical Specifications, which are documented outputs of Design and may be progressively elaborated for successive Application Build increments |
+| Functional Specification | The complete functional specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests. This may be a collection of more than one artefact, including channel-independent functional behaviour and separate channel-specific interaction specifications |
 | Technical Specification | The complete technical specification of the system being developed such that a build-agent has all the information it requires to write code, unit tests and functional tests in a manner approved by a human. This is a design-output and does not include the code itself. It may be a collection of more than one artefact |
 | Testing | Refers to all types of testing inclunding unit, functional, integration, performance, security, user-acceptance, operations |
 | Functional Testing | Refers to that part of Testing that checks that the code developed meets the Functional Specification. It excludes integration testing against external systems which will be mocked |
@@ -27,7 +27,21 @@
 Establish a consistent, lightweight and robust approach to software development for AI-assisted delivery. This includes a comparison of two means of defining the Functional Specification and selecting one such that the Methodology Requirements (below) are met: 1) A use-case-driven approach based on Alistair Cockburn (some deviations allowed and indicated) 2) A common Agile epic–feature–story approach
 
 ### Methodology Scope
-The methodology covers the Analyse-Phase, Design-Phase and Build-Phase only
+The methodology covers the Analyse-Phase, Design-Phase and Application Build (including unit and functional testing) only. Application Build includes frontend, business logic, application data models and integration code. Infrastructure Build, Test-Phase and deployment execution are outside the current scope. Technical Design may cover infrastructure, operations and DevOps even where their implementation is outside scope.
+
+### Channel-independent functionality and channel-specific interaction
+
+Specify shared functional behaviour and business rules once, independently of presentation channel wherever possible. Channel-specific interaction specifications are distinct constituent artefacts of the overall Functional Specification, not duplicate specifications of the underlying functionality. A website, mobile application and conversational agent may all use the same use cases and business rules while having different interaction specifications.
+
+| Artefact | Coverage |
+|---|---|
+| Use cases (or stories and acceptance criteria) | Shared functional behaviour, including normal and exceptional flows |
+| Business rules | Shared policies, validation and calculations |
+| Web / mobile UX Specification | Page or screen layouts, navigation, page flows, components, visual design, controls, pagination, formatting, error and confirmation messages, loading and empty states, responsive behaviour and accessibility interactions |
+| Agent Interaction Specification | Supported requests, conversational flows, clarification behaviour and response presentation |
+| Technical Specification | Implementation mechanisms, frameworks, component libraries and interfaces |
+
+Channel-specific functional differences should be specified as additional use cases or extensions rather than duplicating shared behaviour. The relevant interaction specification must provide sufficient detail for the Build-Agent to implement the corresponding frontend without inventing UX decisions. Usability objectives and accessibility constraints are distinct from the interaction specification.
 
 ### Methodology Requirements
 The methodology must meet the following requirements
@@ -41,6 +55,67 @@ The methodology must meet the following requirements
 - Code developed must not deliver more functionality than is in the rewquirements
 - Functional and Non-Functional requirements must be signed off by a human
 - 
+
+### Non-Functional Requirements
+
+As with Functional Requirements, high-level NFRs are captured during Analyse and elaborated during Design. Consider each category and explicitly record where no requirements or constraints apply. NFRs are inputs to both Functional Design and Technical Design; the relationship between NFR categories and design areas is many-to-many. Every NFR must be traceable to the relevant specification artefacts and verification method. Targets and constraints are recorded as requirements; mechanisms for satisfying them are documented in the relevant specification.
+
+| # | NFR category | Requirements coverage | Design coverage | Specification document |
+|---|---|---|---|---|
+| 1 | Performance | Response times, throughput, processing times | Application and Infrastructure — caching, algorithms, database access patterns, synchronous/asynchronous processing, capacity | Technical Specification |
+| 2 | Volumetrics | Users, concurrency, transactions, data volumes and growth | Application and Infrastructure — concurrency, pagination, batch sizes, compute and database capacity, storage and scaling | Technical Specification |
+| 3 | Availability and resilience | Availability targets, failure tolerance | Application and Infrastructure — error handling, retries, timeouts, redundancy and failover | Technical Specification |
+| 4 | Recoverability | RTO (Recovery Time Objective), RPO (Recovery Point Objective) | Operations — disaster recovery, database backup and restore, recovery procedures | Technical Specification |
+| 5 | Security | Confidentiality, integrity, access control | Encryption at rest and in transit, authentication, authorisation, key management, sensitive data handling, network security | Technical Specification (optional separate Security Specification) |
+| 6 | Maintainability | Modularity, testability, supportability | Application — coding standards, design patterns, component boundaries; DevOps dependency management tooling | Technical Specification |
+| 7 | Operability | Monitoring, fault detection, alerting | Operations Architecture — application logging and error handling, infrastructure and batch monitoring, alerting, operational procedures | Technical Specification |
+| 8 | Data retention | Retention, archival, deletion policies | Data Architecture — data lifecycle, purging, backup retention | Technical Specification |
+| 9 | Compatibility | Browsers, devices, platforms, external systems | UX, Application and Integration, where applicable | Functional and Technical Specifications |
+| 10 | Usability | Learnability, efficiency, task completion | UX — page layouts, navigation and interactions | Functional Specification (UX Specification) |
+| 11 | Accessibility | Accessibility standards and assistive technology support | UX and Application — accessible components, keyboard navigation, screen readers, contrast and semantic markup | Functional and Technical Specifications |
+| 12 | Runtime costs | Hosting, storage, processing, licensing and service consumption costs | Cost modelling and estimation | Runtime Cost Model |
+
+Usability requirements may include measurable task completion times, success rates or error rates under agreed test conditions. User experience design is not synonymous with usability: page layouts, flows and interactions must be specified even when no usability targets exist. Accessibility requirements may impose specific frontend constraints. The approach to usability verification remains open.
+
+### Technical Specification structure
+
+The following are logical design areas, not mandatory separate documents.
+
+| Design area | Coverage |
+|---|---|
+| Application Architecture | Application components, responsibilities, interactions, frameworks, coding standards and design patterns |
+| Integration Architecture | Interfaces, APIs, protocols and external systems |
+| Data Architecture — Data Modelling | Conceptual, logical and physical data models, entities, relationships, data dictionaries and entity lifecycles |
+| Data Architecture — Database Platform | Database platform configuration, partitioning, sharding, replication, indexing, tablespaces, storage and backup policies |
+| Infrastructure Architecture | Hosting, networking, compute, capacity, scalability and resilience |
+| Security Architecture | Authentication, authorisation, encryption, key management, application, data, integration and infrastructure security controls |
+| Operations Architecture | Logging, monitoring, batch monitoring, alerting, backup, restore, disaster recovery and operational procedures |
+| Environments and DevOps | Development, test, performance test and production environments, CI/CD pipelines, automated quality gates, deployment and rollback mechanisms |
+
+Security cuts across other design areas. A separate Security Specification within the Technical Specification is optional, particularly where complexity or specialist review and sign-off warrants it. The Runtime Cost Model is an additional Design-Phase deliverable outside the Functional and Technical Specifications; technical decisions addressing cost constraints remain in the Technical Specification.
+
+### Application Build readiness — NFR design
+
+Application Build should not be delayed by incomplete design that does not affect the functionality being built. Application Build can be incremental: the specification necessary to develop the relevant application code must be available, while unrelated design may be progressively elaborated. A suitable development environment is needed; the complete infrastructure, database platform, security and operational solutions need not be designed before coding starts.
+
+The following decisions concern readiness to **start** Application Build, not permission to omit applicable requirements or implement affected functionality without sufficient design.
+
+| # | NFR category | Design required before starting Application Build | Justification |
+|---|---|---|---|
+| 1 | Performance | Application-level decisions, particularly database access patterns and synchronous versus asynchronous processing. Detailed infrastructure design can be deferred. | These application decisions influence code; detailed infrastructure design is needed for Infrastructure Build rather than Application Build. |
+| 2 | Volumetrics | High-level requirements; detailed design is not a prerequisite to starting. | Application Build can be staggered and relevant design elaborated ahead of affected functionality. |
+| 3 | Availability and resilience | No detailed design prerequisite. | Detailed design is primarily an infrastructure concern and need not delay unrelated application coding. |
+| 4 | Recoverability | No. | Primarily infrastructure and operational design. |
+| 5 | Security | Application-relevant controls and encryption decisions where they influence code; not the full security model or detailed infrastructure security configuration. | Encryption at rest and in transit, key management and access controls may affect database interactions, integrations and application code. Infrastructure-specific design can be deferred. |
+| 6 | Maintainability | Coding standards, design patterns, modularity and testability; detailed dependency management tooling may be deferred. | Developers need consistent code structure and conventions; DevOps tooling need not be complete. |
+| 7 | Operability | Initial application logging and error-handling conventions; details may be elaborated progressively. | Developers need application-level conventions, not the complete monitoring, alerting or Operations Architecture. |
+| 8 | Data retention | No detailed design prerequisite. | Design can be elaborated before the affected functionality is implemented. |
+| 9 | Compatibility | All applicable compatibility constraints; explicitly record if none apply. | Compatibility can directly affect technology selection and application code. |
+| 10 | Usability | No mandatory prerequisite, even where usability NFRs exist. Relevant page layouts, flows and interactions are required before corresponding frontend coding. | Based on delivery experience, incomplete usability design or validation would not normally justify delaying Application Build; other activities can proceed. The precise verification approach remains open. |
+| 11 | Accessibility | Consider applicable requirements before frontend design; detailed design can be progressively elaborated during Build. Not a mandatory gate to starting Application Build. | Accessibility can influence frontend design and component selection, but incomplete design need not prevent unrelated development. |
+| 12 | Runtime costs | Initial understanding desirable; completed Runtime Cost Model not mandatory. | Detailed modelling may unnecessarily delay development, but leaving assessment until the end risks an economically unviable solution. |
+
+These readiness decisions are agreed in principle. The existing Methodology Requirements and human approval gates remain to be reconciled with incremental Application Build readiness in the next review; this section does not independently redefine those gates.
 
 ### Comparison of Functional Specification methods
 
@@ -97,7 +172,7 @@ Rules and NFRs may be embedded in stories or referenced. Shared or complex rules
 | Automated test code | Executable verification. |
 | Test results | Pass/fail outcomes and supporting evidence. |
 
-**The Functional Specification is not necessarily a standalone artefact.** It is the collective specification of functionality captured in one or more artefacts: use cases and business rules in the use-case-driven approach; user stories, acceptance criteria and business rules in Agile. Functional Design is the activity by which this specification is completed. NFRs complement this specification. Technical Design defines how the functionality and NFRs are realised.
+**The Functional Specification is not necessarily a standalone artefact.** It is the collective specification of functionality captured in one or more artefacts: use cases and business rules in the use-case-driven approach; user stories, acceptance criteria and business rules in Agile. Functional Design is the activity by which this specification is completed. Channel-specific interaction specifications complement the shared functional behaviour. NFRs inform both Functional Design and Technical Design. Technical Design defines the technical implementation.
 
 #### Feature Specification Example 1 — Authentication
 
@@ -299,7 +374,7 @@ Expected result: **7.14%** (rounding only at output).
 
 Before implementation, agree minimum duration, missing-data handling, zero-power treatment, stream alignment, denominator validity, rounding and interpretation thresholds.
 
-This is a detailed business/calculation rule, referenced by UC-005 or US-006. No separate Functional Specification artefact is necessary. It specifies the calculation independently of programming language or storage.
+This is a detailed business/calculation rule, referenced by UC-005 or US-006. No additional standalone functional specification document is necessary for this rule. It specifies the calculation independently of programming language or storage.
 
 #### 5.4 Common NFRs
 
