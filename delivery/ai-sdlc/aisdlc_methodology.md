@@ -29,12 +29,12 @@ Starting with phases we have:
 <br>
 A workstream is a logical group of activities with a specific purpose, often running for the entire lifecycle of the process (ie from Analyse through to Operations). I like to think of there being promary abnd secondary workstreams.
 <br>
-Primary workstreams are directly related to desigining and building the product itself - thiese workstreams consist of developers, engineers and architects. Secondary workstreams are also crucial to the process but rather than creating the product itself, they provide support. Seconday workstreams include project management and testing (neither plans nor test scripts actually form part of the end product). There are 2 primary workstreams and 4 secondary ones:
+Primary workstreams are directly related to desigining and building the product itself - thiese workstreams consist of developers, engineers and architects. Secondary workstreams are also crucial to the process but rather than creating the product itself, they provide support. Seconday workstreams include project management and testing (neither plans nor test scripts actually form part of the end product). There are 2 primary workstreams and 5 secondary ones:
 <br>
 | Primary Workstream | Description |
 |---|---|
 | `Application` |  I refer to the Application as the software that provides the functionality of the system. The application workstream also has a number of sub-categories, all requiring either development or configuration. This include a User Interface, the core Business Logic, Data and Integration. Traditionally all of these require developers to write some code (e.g. CSS and Javascript for a web User Interface, maybe Java or Python for the Core Business Logic and Integration logic, probably someone to build and design the data entities - but not to install and configre the database ) |
-| `Technical` |  This is broadly Platform refers to the technical infrastructure that the application runs on. It generally doesn;t change much once its in place - hence the term 'platform'. It includes infrastructure (servers, networks) and operating systems, platform application software (e.g. Java or an Oracle database or maybe a package such as SAP). I also include environments in here w0 such as local development environment, CI/CD pipelne, Test environment etc. |
+| `Platform` | The Platform is the technical infrastructure and runtime software on which the Application runs in production. It includes infrastructure (servers and networks), operating systems, databases, middleware, runtime services and packaged software (e.g. SAP). It also includes production monitoring, alerting, backup and recovery capabilities. The Platform generally changes less frequently than the Application. Non-production environments, CI/CD pipelines and delivery tooling are covered by the Delivery Infrastructure workstream. |
 <br>
 There are also 'secondary' workstreams
 <br>
