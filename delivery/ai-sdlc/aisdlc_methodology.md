@@ -18,6 +18,7 @@ I consider the *process* of consisting of workstreams and phases.
 <br>
 Starting with phases we have:
 <br>
+
 | Phase | Description |
 |---|---|
 | Analyse | Refers to the phase of capturing scope and high level requirements |
@@ -26,18 +27,22 @@ Starting with phases we have:
 | Test | Refers to Testing what has been built, there are various types of testing including functional, integration, security, performance, operations, user-acceptance |
 | Deploy| THe phase of deploying what has been build and tested into live |
 | Operations | the process of operating and supporting the system in live |
+
 <br>
 A workstream is a logical group of activities with a specific purpose, often running for the entire lifecycle of the process (ie from Analyse through to Operations). I like to think of there being promary abnd secondary workstreams.
 <br>
 Primary workstreams are directly related to desigining and building the product itself - thiese workstreams consist of developers, engineers and architects. Secondary workstreams are also crucial to the process but rather than creating the product itself, they provide support. Seconday workstreams include project management and testing (neither plans nor test scripts actually form part of the end product). There are 2 primary workstreams and 5 secondary ones:
 <br>
+
 | Primary Workstream | Description |
 |---|---|
 | `Application` |  I refer to the Application as the software that provides the functionality of the system. The application workstream also has a number of sub-categories, all requiring either development or configuration. This include a User Interface, the core Business Logic, Data and Integration. Traditionally all of these require developers to write some code (e.g. CSS and Javascript for a web User Interface, maybe Java or Python for the Core Business Logic and Integration logic, probably someone to build and design the data entities - but not to install and configre the database ) |
 | `Platform` | The Platform is the technical infrastructure and runtime software on which the Application runs in production. It includes infrastructure (servers and networks), operating systems, databases, middleware, runtime services and packaged software (e.g. SAP). It also includes production monitoring, alerting, backup and recovery capabilities. The Platform generally changes less frequently than the Application. Non-production environments, CI/CD pipelines and delivery tooling are covered by the Delivery Infrastructure workstream. |
+
 <br>
 There are also 'secondary' workstreams
 <br>
+
 | Secondary Workstream | Description |
 |---|---|
 | `Delivery Infrastructure` | This workstream is responsible for designing, building and maintaining the technical capabilities required to support the delivery of the product (i.e. support the `process` of delivering the `product`). This includes the desing and build f non-production environments, source code and version control management, build and artefact management, CI/CD pipelines, configuration management, deployment automation and development tooling. In the car manufacturing analogy, this workstream is responsible for the factory and production line rather than the car itself. |
