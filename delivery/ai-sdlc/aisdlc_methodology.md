@@ -21,12 +21,12 @@ Starting with phases we have:
 
 | Phase | Description |
 |---|---|
-| Analyse | Refers to the phase of capturing scope and high level requirements |
-| Design | Refers to the phase by the end of which the Functional Specification and Technical Specification is complete |
-| Build  | Refers to the phase of developing and unit-testing code |
-| Test | Refers to Testing what has been built, there are various types of testing including functional, integration, security, performance, operations, user-acceptance |
-| Deploy| THe phase of deploying what has been build and tested into live |
-| Operations | the process of operating and supporting the system in live |
+| `Analyse` | Refers to the phase of capturing scope and high level requirements |
+| `Design` | Refers to the phase by the end of which the Functional Specification and Technical Specification is complete |
+| `Build`  | Refers to the phase of developing and unit-testing code |
+| `Test` | Refers to Testing what has been built, there are various types of testing including functional, integration, security, performance, operations, user-acceptance |
+| `Deploy`| THe phase of deploying what has been build and tested into live |
+| `Operate` | the process of operating and supporting the system in live |
 
 <br>
 A workstream is a logical group of activities with a specific purpose, often running for the entire lifecycle of the process (ie from Analyse through to Operations). I like to think of there being promary abnd secondary workstreams.
@@ -51,10 +51,6 @@ There are also 'secondary' workstreams
 | `Change Management` | This is not in scope of this paper but it is an important part of delivery - it refers to preparing the busnies and businsess usert to be able to use and support the new system. For example, training may be reqwuired, additional skills may be required |
 | `Service Introduction` | Also not in scope of this paper but also an important part of delivery. Service Introduction refers to deploying the new system safely into production so that it can be managed. This includes training and knowledge transfer to a support and operations team and perhaps consideration of dual-run or informing suppliers etc  |
 
-*NB BELOW THIS LINE NEEDS TO BE REVIEWD*
-
-#### Specifications
-In the AI-SDLC I refer to a `Functional Specification` and a `Technical Specification` - broadly these align with the `
 
 ### Definitions
 | Term | Description |
@@ -62,30 +58,21 @@ In the AI-SDLC I refer to a `Functional Specification` and a `Technical Specific
 | `Requirements` | Refers to high-level functional and non-functional requirements captured during Analyse |
 | `Non-Functional Requirements` | Quality attributes, operating characteristics and constraints, including technical requirements, volumetrics, security, usability, accessibility and runtime costs. See Non-Functional Requirements below |
 | `Specification` | Refers to the Functional and Technical Specifications, which are documented outputs of Design and may be progressively elaborated for successive Application Build increments |
-| Functional Specification | The complete functional specification of the system being developed such that one or more agents have all the information they require to write code, unit tests and functional tests. The Functional Specification may be a collection of more than one artefact, including channel-independent functional behaviour and separate channel-specific interaction specifications |
-| Technical Specification | The complete technical specification of the system being developed such that one or more agents have all the information required to build and test it. It includes infrastructure, environments, coding standards, design patterns, security, platform, operations architecture, dev ops. The Technical Specification may be a collection of more than one artefact |
-| Testing | Refers to all types of testing inclunding unit, functional, integration, performance, security, user-acceptance, operations |
-| Functional Testing | Refers to that part of Testing that checks that the code developed meets the Functional Specification. It excludes integration testing against external systems which will be mocked |
-| Integration Testing | Refers to that component of Testing that checks that the code developed meets the Functional Specification but also against external systems (these may also be test systems but will not be mocked) |
-| Technical Testing | Refers to that component of Testing that checks that the code developed meets the Non-Functional requirements including performance, operability, scalability, security. Techincal Testing is executed against non-functional requirements |
-| Analyse-Phase (Analyse) | Refers to the phase of capturing scope and high level requirements |
-| Design-Phase (Design) | Refers to the phase by the end of which the Functional Specification and Technical Specification is complete |
-| Functional Design | Refers to the method within the Design-Phase by which the Functional Specification is completed |
-| Technical Design | Refers to the method within the Design-Phase by which the Technical Specification is completed |
-| Build-Phase (Build) | Refers to the phase of developing, unit-testing and functional-testing code |
-| Test-Phase (Test) | Refers to Testing excluding unit-testing and functional-testing |
-| Build-Agent | An agent that is responsible for all coding (front end, back end, database, integration etc) and unit-testing |
-| Functional-Test-Agent | An agent that is respoobsible for all functional-testing within the Build-Phase |
-| Platform | Refers to the technical system upon which the application being developed is running. THis usually includes infrastructure, operating system, installed packaged software and libraries. The platform does not generally change very often whereas the aplication being devloped by developers may change on an hourly basis  |
+| `Functional Specification` | The complete functional specification of the system being developed such that one or more agents have all the information they require to write code, unit tests and functional tests. The Functional Specification may be a collection of more than one artefact, including channel-independent functional behaviour and separate channel-specific interaction specifications |
+| `Technical Specification` | The complete technical specification of the system being developed such that one or more agents have all the information required to build and test it. It includes infrastructure, environments, coding standards, design patterns, security, platform, operations architecture, dev ops. The Technical Specification may be a collection of more than one artefact |
+| `Testing` | Refers to all types of testing inclunding unit, functional, integration, performance, security, user-acceptance, operations |
+| `Functional Testing` | Refers to that part of Testing that checks that the code developed meets the Functional Specification. It excludes integration testing against external systems which will be mocked |
+| `Integration Testing` | Refers to that component of Testing that checks that the code developed meets the Functional Specification but also against external systems (these may also be test systems but will not be mocked) |
+| `Technical Testing` | Refers to that component of Testing that checks that the code developed meets the Non-Functional requirements including performance, operability, scalability, security. Techincal Testing is executed against non-functional requirements |
+| `Standard` | Refers to a rule or convention adopted by the programme to promote consistency, reuse, quality and adherence to best practice. For example, Design Patterns or Coding Standards. |
 
-### Purpose
-
-The purpose of this paper is to establish a consistent, lightweight and robust approach to software development for AI-assisted delivery. This includes a comparison of two means of defining the Functional Specification and selecting one such that the Methodology Requirements (below) are met: 1) A use-case-driven approach based on Alistair Cockburn (some deviations allowed and indicated) 2) A common Agile epic–feature–story approach
 
 ### Methodology Scope
-- The methodology covers the Analyse-Phase, Design-Phase and Application Build (including unit and functional testing) only. 
-- Application build includes frontend, business logic, application data models and integration code
-- Platform build, Test-Phase (as defined above) and deployment execution are outside the current scope. Technical Design may cover infrastructure, operations and DevOps even where their implementation is outside scope.
+The current methodology covers the :
+- Analyse, Design and Build phases of the Application workstream
+- The Unit Testing and Functional Testing component of the Test workstream
+
+*NB BELOW THIS LINE NEEDS TO BE REVIEWED*
 
 ### Channel-independent functionality and channel-specific interaction
 
